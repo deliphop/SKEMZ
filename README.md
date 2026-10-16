@@ -32,6 +32,10 @@ Pour lancer sans créer l'app : `cargo run --release`.
 | Forme suivante | Survoler une forme fait apparaître 4 **+**. Clic : crée la forme suivante de ce côté, reliée par une flèche, prête à écrire. Glisser depuis un **+** : relie à l'élément visé, ou crée une forme là où tu lâches |
 | Relier | Outil flèche : glisser d'un élément à un autre. La flèche suit les éléments |
 | Style de flèche | Les flèches sont coudées et choisissent seules leurs côtés d'attache. Sélectionner une flèche affiche **Coudée / Droite** dans la barre |
+| Déplacer un bout de flèche | Sélectionner la flèche, glisser le rond à son départ ou à sa pointe. Lâché **près d'un bord** : fixé à cet endroit précis (aimant au milieu du côté). Lâché **au centre d'une forme** : côté automatique. Lâché **sur une autre flèche** : embranchement. Lâché **dans le vide** : bout libre |
+| Ajuster le tracé | Glisser les petites poignées au milieu des segments : le couloir se décale, des coudes s'ajoutent si besoin. **Route auto** dans la barre revient au tracé automatique |
+| Embranchement | Outil flèche (ou **Option**+glisser) en partant d'une flèche existante. La branche garde la couleur de sa mère ; un point marque la jonction |
+| Étiquette de flèche | Double-clic sur la flèche (ou **Entrée** quand elle est sélectionnée). **Entrée** ou **Échap** pour terminer |
 | Sélection multiple | **Maj**+clic, ou glisser dans le vide (lasso) |
 | Redimensionner | Poignée en bas à droite de l'élément sélectionné |
 | Couleur | Pastilles de la barre : s'appliquent à la sélection et aux prochains éléments |
@@ -60,12 +64,14 @@ grep -rnE "TcpStream|UdpSocket|std::net" src/ || echo "aucun usage réseau"
 
 Pour une preuve à l'exécution : lance l'app, puis dans un Terminal `lsof -i -a -c tableau` ne doit rien afficher.
 
-## Limites connues (version 0.2)
+## Limites connues (version 0.3)
 
 - Un seul utilisateur, pas de collaboration.
 - Pas d'images, pas d'export PNG/PDF.
 - Pas de magnétisme (alignement automatique) ni de groupes.
-- Routage des flèches : chaque flèche essaie plusieurs tracés (L, Z, U) depuis chaque côté et garde le meilleur, en évitant les autres formes et les flèches déjà tracées. Ce n'est pas un contournement complet : si aucun tracé simple n'est libre, la flèche traverse l'obstacle. On ne peut pas non plus forcer le côté d'attache à la main.
+- Routage automatique : chaque flèche essaie plusieurs tracés (L, Z, U et couloirs parallèles) et garde le meilleur, en évitant les formes et les autres flèches. Des flèches qui partent du même point partagent un tronc ; accrochées à des points différents, elles gardent chacune leur couloir. Ce n'est pas un contournement complet : dans un tableau très dense, une flèche peut traverser une forme. Il reste alors l'ajustement à la main.
+- Sur une ellipse, un bout fixé se place toujours au milieu d'un côté.
+- L'étiquette d'une flèche est toujours au milieu de son tracé.
 - Au-delà de quelques centaines de flèches, le recalcul pendant un déplacement peut ralentir.
 - Double-cliquer un fichier `.board` dans le Finder n'ouvre pas encore l'app : utiliser **Fichier > Ouvrir**.
 - L'historique d'annulation garde les 200 dernières étapes et ne survit pas à la fermeture.

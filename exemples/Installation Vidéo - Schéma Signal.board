@@ -1,0 +1,538 @@
+{
+ "version": 1,
+ "next_id": 26,
+ "nodes": [
+  {
+   "id": 1,
+   "kind": "Rect",
+   "rect": {
+    "min": {
+     "x": 565,
+     "y": 350
+    },
+    "max": {
+     "x": 870,
+     "y": 522
+    }
+   },
+   "text": "Mac QLab",
+   "color": [
+    255,
+    255,
+    255,
+    255
+   ]
+  },
+  {
+   "id": 2,
+   "kind": "Rect",
+   "rect": {
+    "min": {
+     "x": 565,
+     "y": 650
+    },
+    "max": {
+     "x": 870,
+     "y": 822
+    }
+   },
+   "text": "Cam\u00e9ra Plan Large",
+   "color": [
+    255,
+    255,
+    255,
+    255
+   ]
+  },
+  {
+   "id": 3,
+   "kind": "Rect",
+   "rect": {
+    "min": {
+     "x": 565,
+     "y": 948
+    },
+    "max": {
+     "x": 870,
+     "y": 1122
+    }
+   },
+   "text": "Camera Top Shot Scene",
+   "color": [
+    255,
+    255,
+    255,
+    255
+   ]
+  },
+  {
+   "id": 4,
+   "kind": "Rect",
+   "rect": {
+    "min": {
+     "x": 175,
+     "y": 1252
+    },
+    "max": {
+     "x": 480,
+     "y": 1425
+    }
+   },
+   "text": "Mac Prompteur",
+   "color": [
+    255,
+    255,
+    255,
+    255
+   ]
+  },
+  {
+   "id": 5,
+   "kind": "Rect",
+   "rect": {
+    "min": {
+     "x": 565,
+     "y": 1252
+    },
+    "max": {
+     "x": 870,
+     "y": 1425
+    }
+   },
+   "text": "ATEM\npermet le passage au\nnoir sur tv promtpeur",
+   "color": [
+    255,
+    255,
+    255,
+    255
+   ]
+  },
+  {
+   "id": 6,
+   "kind": "Rect",
+   "rect": {
+    "min": {
+     "x": 1043,
+     "y": 775
+    },
+    "max": {
+     "x": 1347,
+     "y": 948
+    }
+   },
+   "text": "Matrice",
+   "color": [
+    255,
+    255,
+    255,
+    255
+   ]
+  },
+  {
+   "id": 7,
+   "kind": "Rect",
+   "rect": {
+    "min": {
+     "x": 1520,
+     "y": 175
+    },
+    "max": {
+     "x": 1825,
+     "y": 350
+    }
+   },
+   "text": "Console EOS Lumiere",
+   "color": [
+    255,
+    255,
+    255,
+    255
+   ]
+  },
+  {
+   "id": 8,
+   "kind": "Rect",
+   "rect": {
+    "min": {
+     "x": 1520,
+     "y": 388
+    },
+    "max": {
+     "x": 1825,
+     "y": 562
+    }
+   },
+   "text": "Console DM7 Son",
+   "color": [
+    255,
+    255,
+    255,
+    255
+   ]
+  },
+  {
+   "id": 9,
+   "kind": "Rect",
+   "rect": {
+    "min": {
+     "x": 1520,
+     "y": 602
+    },
+    "max": {
+     "x": 1825,
+     "y": 775
+    }
+   },
+   "text": "TV Retour Prompteur",
+   "color": [
+    255,
+    255,
+    255,
+    255
+   ]
+  },
+  {
+   "id": 10,
+   "kind": "Rect",
+   "rect": {
+    "min": {
+     "x": 1520,
+     "y": 852
+    },
+    "max": {
+     "x": 1825,
+     "y": 1025
+    }
+   },
+   "text": "Ecran Scene",
+   "color": [
+    255,
+    255,
+    255,
+    255
+   ]
+  },
+  {
+   "id": 11,
+   "kind": "Rect",
+   "rect": {
+    "min": {
+     "x": 1520,
+     "y": 1208
+    },
+    "max": {
+     "x": 1825,
+     "y": 1382
+    }
+   },
+   "text": "Projo 10k Cyclo\nretroprojection",
+   "color": [
+    255,
+    255,
+    255,
+    255
+   ]
+  },
+  {
+   "id": 12,
+   "kind": "Rect",
+   "rect": {
+    "min": {
+     "x": 1520,
+     "y": 1457
+    },
+    "max": {
+     "x": 1825,
+     "y": 1630
+    }
+   },
+   "text": "Ecran Monitoring Regie",
+   "color": [
+    255,
+    255,
+    255,
+    255
+   ]
+  }
+ ],
+ "edges": [
+  {
+   "id": 13,
+   "from": {
+    "Pin": {
+     "id": 1,
+     "side": "Right",
+     "t": 0.16
+    }
+   },
+   "to": {
+    "Node": 7
+   },
+   "color": [
+    110,
+    110,
+    110,
+    255
+   ],
+   "style": "Elbow",
+   "label": "OSC"
+  },
+  {
+   "id": 14,
+   "from": {
+    "Pin": {
+     "id": 1,
+     "side": "Right",
+     "t": 0.5
+    }
+   },
+   "to": {
+    "Node": 8
+   },
+   "color": [
+    110,
+    110,
+    110,
+    255
+   ],
+   "style": "Elbow",
+   "label": "MIDI"
+  },
+  {
+   "id": 15,
+   "from": {
+    "Pin": {
+     "id": 1,
+     "side": "Right",
+     "t": 0.81
+    }
+   },
+   "to": {
+    "Pin": {
+     "id": 6,
+     "side": "Left",
+     "t": 0.12
+    }
+   },
+   "color": [
+    70,
+    170,
+    240,
+    255
+   ],
+   "style": "Elbow"
+  },
+  {
+   "id": 16,
+   "from": {
+    "Node": 2
+   },
+   "to": {
+    "Pin": {
+     "id": 6,
+     "side": "Left",
+     "t": 0.36
+    }
+   },
+   "color": [
+    235,
+    80,
+    190,
+    255
+   ],
+   "style": "Elbow"
+  },
+  {
+   "id": 17,
+   "from": {
+    "Node": 3
+   },
+   "to": {
+    "Pin": {
+     "id": 6,
+     "side": "Left",
+     "t": 0.64
+    }
+   },
+   "color": [
+    245,
+    150,
+    60,
+    255
+   ],
+   "style": "Elbow"
+  },
+  {
+   "id": 18,
+   "from": {
+    "Node": 5
+   },
+   "to": {
+    "Pin": {
+     "id": 6,
+     "side": "Left",
+     "t": 0.91
+    }
+   },
+   "color": [
+    100,
+    200,
+    110,
+    255
+   ],
+   "style": "Elbow"
+  },
+  {
+   "id": 19,
+   "from": {
+    "Node": 4
+   },
+   "to": {
+    "Node": 5
+   },
+   "color": [
+    100,
+    200,
+    110,
+    255
+   ],
+   "style": "Elbow"
+  },
+  {
+   "id": 20,
+   "from": {
+    "Pin": {
+     "id": 6,
+     "side": "Right",
+     "t": 0.09
+    }
+   },
+   "to": {
+    "Node": 9
+   },
+   "color": [
+    100,
+    200,
+    110,
+    255
+   ],
+   "style": "Elbow"
+  },
+  {
+   "id": 21,
+   "from": {
+    "Pin": {
+     "id": 6,
+     "side": "Right",
+     "t": 0.2
+    }
+   },
+   "to": {
+    "Pin": {
+     "id": 10,
+     "side": "Left",
+     "t": 0.36
+    }
+   },
+   "color": [
+    235,
+    80,
+    190,
+    255
+   ],
+   "style": "Elbow"
+  },
+  {
+   "id": 22,
+   "from": {
+    "Pin": {
+     "id": 6,
+     "side": "Right",
+     "t": 0.3
+    }
+   },
+   "to": {
+    "Pin": {
+     "id": 10,
+     "side": "Left",
+     "t": 0.64
+    }
+   },
+   "color": [
+    70,
+    170,
+    240,
+    255
+   ],
+   "style": "Elbow"
+  },
+  {
+   "id": 23,
+   "from": {
+    "Pin": {
+     "id": 6,
+     "side": "Right",
+     "t": 0.65
+    }
+   },
+   "to": {
+    "Node": 11
+   },
+   "color": [
+    70,
+    170,
+    240,
+    255
+   ],
+   "style": "Elbow"
+  },
+  {
+   "id": 24,
+   "from": {
+    "Pin": {
+     "id": 6,
+     "side": "Right",
+     "t": 0.75
+    }
+   },
+   "to": {
+    "Pin": {
+     "id": 12,
+     "side": "Left",
+     "t": 0.5
+    }
+   },
+   "color": [
+    100,
+    200,
+    110,
+    255
+   ],
+   "style": "Elbow"
+  },
+  {
+   "id": 25,
+   "from": {
+    "Pin": {
+     "id": 6,
+     "side": "Right",
+     "t": 0.9
+    }
+   },
+   "to": {
+    "Pin": {
+     "id": 12,
+     "side": "Left",
+     "t": 0.7
+    }
+   },
+   "color": [
+    245,
+    150,
+    60,
+    255
+   ],
+   "style": "Elbow"
+  }
+ ]
+}

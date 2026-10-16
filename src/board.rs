@@ -60,11 +60,44 @@ impl Node {
     }
 }
 
-/// Extrémité d'une flèche : attachée à un élément, ou libre.
+/// Extrémité d'une flèche.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum End {
+    /// Attachée à une forme ; le côté est choisi automatiquement.
     Node(Id),
+    /// Libre, dans le vide.
     Point(Pos2),
+    /// Fixée sur le bord d'une forme, à la fraction `t` du côté
+    /// (0 = gauche ou haut, 1 = droite ou bas).
+    Pin { id: Id, side: Side, t: f32 },
+    /// Sur une autre flèche, à la fraction `t` de sa longueur : embranchement.
+    Edge { id: Id, t: f32 },
+}
+
+impl End {
+    /// Forme à laquelle cette extrémité est accrochée.
+    pub fn node_id(self) -> Option<Id> {
+        match self {
+            End::Node(id) | End::Pin { id, .. } => Some(id),
+            _ => None,
+        }
+    }
+
+    /// Flèche sur laquelle cette extrémité est branchée.
+    pub fn edge_id(self) -> Option<Id> {
+        match self {
+            End::Edge { id, .. } => Some(id),
+            _ => None,
+        }
+    }
+
+    fn remap_node(self, map: &std::collections::HashMap<Id, Id>) -> End {
+        match self {
+            End::Node(id) => End::Node(map[&id]),
+            End::Pin { id, side, t } => End::Pin { id: map[&id], side, t },
+            other => other,
+        }
+    }
 }
 
 /// Forme du tracé d'une flèche.
@@ -86,6 +119,12 @@ pub struct Edge {
     /// Absent des fichiers de la version 0.1 : coudé par défaut.
     #[serde(default)]
     pub style: EdgeStyle,
+    /// Coudes posés à la main (vide = routage automatique).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub points: Vec<Pos2>,
+    /// Texte affiché au milieu de la flèche.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub label: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -118,7 +157,7 @@ impl Board {
 
     pub fn add_edge(&mut self, from: End, to: End, color: [u8; 4], style: EdgeStyle) -> Id {
         let id = self.alloc_id();
-        self.edges.push(Edge { id, from, to, color, style });
+        self.edges.push(Edge { id, from, to, color, style, points: Vec::new(), label: String::new() });
         id
     }
 
@@ -136,6 +175,7 @@ impl Board {
     }
 
     /// Flèche la plus proche du point, à moins de `tolerance` unités monde.
+    #[cfg(test)]
     pub fn edge_at(&self, p: Pos2, tolerance: f32) -> Option<Id> {
         let routes = route::route_all(self);
         self.edges
@@ -193,15 +233,62 @@ impl Board {
 
     /// Supprime des éléments et toutes les flèches qui y sont attachées.
     pub fn delete_nodes(&mut self, ids: &[Id]) {
+        let gone = |end: End| end.node_id().is_some_and(|id| ids.contains(&id));
+        let removed: Vec<Id> = self.edges.iter().filter(|e| gone(e.from) || gone(e.to)).map(|e| e.id).collect();
+        self.detach_branches(&removed);
         self.nodes.retain(|n| !ids.contains(&n.id));
-        self.edges.retain(|e| {
-            let gone = |end: End| matches!(end, End::Node(id) if ids.contains(&id));
-            !gone(e.from) && !gone(e.to)
-        });
+        self.edges.retain(|e| !removed.contains(&e.id));
     }
 
     pub fn delete_edge(&mut self, id: Id) {
+        self.detach_branches(&[id]);
         self.edges.retain(|e| e.id != id);
+    }
+
+    pub fn edge(&self, id: Id) -> Option<&Edge> {
+        self.edges.iter().find(|e| e.id == id)
+    }
+
+    pub fn edge_mut(&mut self, id: Id) -> Option<&mut Edge> {
+        self.edges.iter_mut().find(|e| e.id == id)
+    }
+
+    /// `ancestor` est-elle `id` ou une flèche dont `id` descend par embranchement ?
+    /// Sert à interdire les boucles (brancher une flèche sur sa propre branche).
+    pub fn descends_from(&self, id: Id, ancestor: Id) -> bool {
+        let mut cur = Some(id);
+        let mut guard = 0;
+        while let Some(c) = cur {
+            if c == ancestor {
+                return true;
+            }
+            guard += 1;
+            if guard > self.edges.len() {
+                return false;
+            }
+            cur = self.edge(c).and_then(|e| e.from.edge_id().or(e.to.edge_id()));
+        }
+        false
+    }
+
+    /// Les branches posées sur des flèches qui vont disparaître deviennent
+    /// des points libres, à l'endroit exact où elles étaient.
+    fn detach_branches(&mut self, removed: &[Id]) {
+        let hit = |end: End| end.edge_id().is_some_and(|id| removed.contains(&id));
+        if !self.edges.iter().any(|e| hit(e.from) || hit(e.to)) {
+            return;
+        }
+        let routes = route::route_all(self);
+        for e in &mut self.edges {
+            for end in [&mut e.from, &mut e.to] {
+                if let End::Edge { id, t } = *end
+                    && removed.contains(&id)
+                    && let Some(path) = routes.get(&id)
+                {
+                    *end = End::Point(route::point_at(path, t));
+                }
+            }
+        }
     }
 
     pub fn bring_to_front(&mut self, ids: &[Id]) {
@@ -223,20 +310,34 @@ impl Board {
             n.rect = n.rect.translate(offset);
             self.nodes.push(n);
         }
-        let inner: Vec<Edge> = self
-            .edges
-            .iter()
-            .filter(|e| matches!((e.from, e.to), (End::Node(a), End::Node(b)) if map.contains_key(&a) && map.contains_key(&b)))
-            .cloned()
-            .collect();
+        let inside = |end: End| end.node_id().is_some_and(|id| map.contains_key(&id));
+        let inner: Vec<Edge> = self.edges.iter().filter(|e| inside(e.from) && inside(e.to)).cloned().collect();
         for e in inner {
-            let remap = |end: End| match end {
-                End::Node(id) => End::Node(map[&id]),
-                p => p,
-            };
-            self.add_edge(remap(e.from), remap(e.to), e.color, e.style);
+            let id = self.add_edge(e.from.remap_node(&map), e.to.remap_node(&map), e.color, e.style);
+            let copy = self.edge_mut(id).expect("vient d'être créée");
+            copy.points = e.points.iter().map(|p| *p + offset).collect();
+            copy.label = e.label;
         }
         ids.iter().filter_map(|id| map.get(id).copied()).collect()
+    }
+
+    /// Copie les formes d'un autre tableau, décalées de `offset`, avec les
+    /// flèches qui relient deux de ces formes. Renvoie les nouvelles formes.
+    pub fn import(&mut self, other: &Board, offset: Vec2) -> Vec<Id> {
+        let mut map = std::collections::HashMap::new();
+        for n in &other.nodes {
+            let id = self.add_node(n.kind, n.rect.translate(offset), n.color);
+            self.node_mut(id).expect("vient d'être créée").text = n.text.clone();
+            map.insert(n.id, id);
+        }
+        let inside = |end: End| end.node_id().is_some_and(|id| map.contains_key(&id));
+        for e in other.edges.iter().filter(|e| inside(e.from) && inside(e.to)) {
+            let id = self.add_edge(e.from.remap_node(&map), e.to.remap_node(&map), e.color, e.style);
+            let copy = self.edge_mut(id).expect("vient d'être créée");
+            copy.points = e.points.iter().map(|p| *p + offset).collect();
+            copy.label = e.label.clone();
+        }
+        other.nodes.iter().map(|n| map[&n.id]).collect()
     }
 
     /// Même contenu visible (ignore le compteur interne d'identifiants).
@@ -260,16 +361,6 @@ impl Board {
         let max = b.nodes.iter().map(|n| n.id).chain(b.edges.iter().map(|e| e.id)).max().unwrap_or(0);
         Ok(Board { next_id: b.next_id.max(max + 1), ..b })
     }
-}
-
-pub fn dist_to_segment(p: Pos2, a: Pos2, b: Pos2) -> f32 {
-    let ab = b - a;
-    let len2 = ab.length_sq();
-    if len2 < 1e-9 {
-        return (p - a).length();
-    }
-    let t = ((p - a).dot(ab) / len2).clamp(0.0, 1.0);
-    (p - (a + ab * t)).length()
 }
 
 /// Rectangle normalisé à partir de deux coins quelconques.
@@ -486,6 +577,32 @@ mod tests {
         assert_eq!(b.nodes.len(), 5);
         assert_eq!(b.edges.len(), 3, "seule la flèche interne est dupliquée");
         assert_eq!(b.node(new[0]).unwrap().rect.min, p(20., 20.));
+    }
+
+    #[test]
+    fn deleting_a_trunk_frees_its_branches_in_place() {
+        let mut b = Board::default();
+        let a = b.add_node(Kind::Rect, r(0., 0., 100., 100.), Y);
+        let c = b.add_node(Kind::Rect, r(500., 0., 100., 100.), Y);
+        let d = b.add_node(Kind::Rect, r(500., 300., 100., 100.), Y);
+        let trunk = b.add_edge(End::Node(a), End::Node(c), Y, EdgeStyle::Elbow);
+        let branch = b.add_edge(End::Edge { id: trunk, t: 0.5 }, End::Node(d), Y, EdgeStyle::Elbow);
+        b.delete_edge(trunk);
+        assert_eq!(b.edge(branch).unwrap().from, End::Point(p(300., 50.)));
+        assert!(b.descends_from(branch, branch));
+    }
+
+    #[test]
+    fn duplicate_remaps_pins_and_keeps_labels() {
+        let mut b = Board::default();
+        let a = b.add_node(Kind::Rect, r(0., 0., 10., 10.), Y);
+        let c = b.add_node(Kind::Rect, r(50., 0., 10., 10.), Y);
+        let e = b.add_edge(End::Pin { id: a, side: Side::Right, t: 0.2 }, End::Node(c), Y, EdgeStyle::Elbow);
+        b.edge_mut(e).unwrap().label = "MIDI".into();
+        let new = b.duplicate(&[a, c], vec2(0., 100.));
+        let copy = b.edges.last().unwrap();
+        assert_eq!(copy.from, End::Pin { id: new[0], side: Side::Right, t: 0.2 });
+        assert_eq!(copy.label, "MIDI");
     }
 
     #[test]
