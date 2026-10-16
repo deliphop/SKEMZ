@@ -1,0 +1,25 @@
+[package]
+name = "tableau"
+version = "0.1.0"
+edition = "2024"
+description = "Tableau blanc local, sans réseau"
+
+[dependencies]
+# glow = rendu OpenGL. Aucune fonctionnalité réseau n'est activée.
+eframe = { version = "0.37.0", default-features = false, features = ["default_fonts", "glow"] }
+egui = { version = "0.37.0", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Boîtes de dialogue natives "Ouvrir / Enregistrer" (AppKit sur macOS).
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+rfd = "0.17"
+
+# Uniquement pour compiler/tester sous Linux.
+[target.'cfg(target_os = "linux")'.dependencies]
+eframe = { version = "0.37.0", default-features = false, features = ["default_fonts", "glow", "x11", "wayland"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true
