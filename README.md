@@ -60,7 +60,7 @@ grep -rnE "TcpStream|UdpSocket|std::net" src/ || echo "aucun usage réseau"
 
 Pour une preuve à l'exécution : lance l'app, puis dans un Terminal `lsof -i -a -c tableau` ne doit rien afficher.
 
-## Limites connues (version 0.1)
+## Limites connues (version 0.2)
 
 - Un seul utilisateur, pas de collaboration.
 - Pas d'images, pas d'export PNG/PDF.
