@@ -29,7 +29,9 @@ Pour lancer sans créer l'app : `cargo run --release`.
 | Créer | Clic (taille par défaut) ou glisser (taille libre) avec l'outil choisi |
 | Texte libre | Double-clic dans le vide |
 | Éditer un texte | Double-clic sur l'élément, ou **Entrée** quand il est sélectionné. **Échap** pour terminer |
+| Forme suivante | Survoler une forme fait apparaître 4 **+**. Clic : crée la forme suivante de ce côté, reliée par une flèche, prête à écrire. Glisser depuis un **+** : relie à l'élément visé, ou crée une forme là où tu lâches |
 | Relier | Outil flèche : glisser d'un élément à un autre. La flèche suit les éléments |
+| Style de flèche | Les flèches sont coudées et choisissent seules leurs côtés d'attache. Sélectionner une flèche affiche **Coudée / Droite** dans la barre |
 | Sélection multiple | **Maj**+clic, ou glisser dans le vide (lasso) |
 | Redimensionner | Poignée en bas à droite de l'élément sélectionné |
 | Couleur | Pastilles de la barre : s'appliquent à la sélection et aux prochains éléments |
@@ -63,11 +65,14 @@ Pour une preuve à l'exécution : lance l'app, puis dans un Terminal `lsof -i -a
 - Un seul utilisateur, pas de collaboration.
 - Pas d'images, pas d'export PNG/PDF.
 - Pas de magnétisme (alignement automatique) ni de groupes.
+- Routage des flèches : chaque flèche essaie plusieurs tracés (L, Z, U) depuis chaque côté et garde le meilleur, en évitant les autres formes et les flèches déjà tracées. Ce n'est pas un contournement complet : si aucun tracé simple n'est libre, la flèche traverse l'obstacle. On ne peut pas non plus forcer le côté d'attache à la main.
+- Au-delà de quelques centaines de flèches, le recalcul pendant un déplacement peut ralentir.
 - Double-cliquer un fichier `.board` dans le Finder n'ouvre pas encore l'app : utiliser **Fichier > Ouvrir**.
 - L'historique d'annulation garde les 200 dernières étapes et ne survit pas à la fermeture.
 
 ## Structure du code
 
 - `src/board.rs` : modèle de données, historique, caméra. Aucune dépendance à l'interface, entièrement testé (`cargo test`).
+- `src/route.rs` : routage des flèches, testé.
 - `src/app.rs` : interface et interactions.
 - `src/files.rs` : enregistrement atomique, session, boîtes de dialogue.

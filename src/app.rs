@@ -1,6 +1,7 @@
 //! Interface : barre d'outils, canvas infini, interactions souris/clavier.
 
-use crate::board::{self, Board, Camera, End, History, Id, Kind};
+use crate::board::{self, Board, Camera, EdgeStyle, End, History, Id, Kind};
+use crate::route::{self, Side};
 use crate::files;
 use egui::{
     Align, Color32, CornerRadius, CursorIcon, Event, FontId, Key, Modifiers, PointerButton, Pos2, Rect,
@@ -28,6 +29,11 @@ const GRID_DOT: Color32 = Color32::from_rgb(205, 205, 200);
 /// Nom de la touche "commande" affiché dans l'interface.
 const CMD: &str = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };
 const DEFAULT_TEXT_COLOR: [u8; 4] = [40, 40, 40, 255];
+/// Poignées « + » : distance au bord et rayon, en pixels écran.
+const PLUS_OFFSET: f32 = 26.0;
+const PLUS_RADIUS: f32 = 10.0;
+/// Écart entre un élément et celui créé par « + », en unités monde.
+const SPAWN_GAP: f32 = 100.0;
 
 fn c32(c: [u8; 4]) -> Color32 {
     Color32::from_rgba_unmultiplied(c[0], c[1], c[2], c[3])
@@ -81,7 +87,8 @@ enum Drag {
     Move { before: Board, start: Pos2, origins: Vec<(Id, Rect)> },
     Resize { before: Board, id: Id, orig: Rect, start: Pos2 },
     Create { kind: Kind, start: Pos2, cur: Pos2 },
-    Arrow { from: End, start: Pos2, cur: Pos2 },
+    /// `spawn` : tirée depuis un « + », lâcher dans le vide crée un élément.
+    Arrow { from: End, start: Pos2, cur: Pos2, spawn: bool },
     Marquee { start: Pos2, cur: Pos2, base: Vec<Id> },
 }
 
@@ -101,6 +108,12 @@ pub struct TableauApp {
     color: [u8; 4],
     selection: Vec<Id>,
     selected_edge: Option<Id>,
+    /// Tracés des flèches, recalculés seulement quand la géométrie change.
+    routes: (u64, std::collections::HashMap<Id, Vec<Pos2>>),
+    /// Élément survolé qui affiche ses poignées « + ».
+    hover: Option<Id>,
+    /// Instant du dernier clic sur un « + » (pour ignorer le double-clic qui suit).
+    last_plus_click: f64,
     drag: Drag,
     editing: Option<Id>,
     edit_before: Option<Board>,
@@ -130,6 +143,9 @@ impl TableauApp {
             color: PALETTE[0].1,
             selection: Vec::new(),
             selected_edge: None,
+            hover: None,
+            routes: (0, std::collections::HashMap::new()),
+            last_plus_click: f64::NEG_INFINITY,
             drag: Drag::None,
             editing: None,
             edit_before: None,
@@ -341,7 +357,7 @@ impl TableauApp {
                 if let (End::Node(a), End::Node(b)) = (e.from, e.to)
                     && let (Some(a), Some(b)) = (map.get(&a), map.get(&b))
                 {
-                    self.board.add_edge(End::Node(*a), End::Node(*b), e.color);
+                    self.board.add_edge(End::Node(*a), End::Node(*b), e.color, e.style);
                 }
             }
             // La copie suivante se collera encore un cran plus loin.
@@ -652,6 +668,20 @@ impl TableauApp {
             if ui.button("Tout voir").on_hover_text(format!("{CMD}+1")).clicked() {
                 self.fit_all();
             }
+            if let Some(eid) = self.selected_edge
+                && let Some(style) = self.board.edges.iter().find(|e| e.id == eid).map(|e| e.style)
+            {
+                ui.separator();
+                ui.label("Flèche :");
+                for (st, label) in [(EdgeStyle::Elbow, "Coudée"), (EdgeStyle::Straight, "Droite")] {
+                    if ui.selectable_label(style == st, label).clicked() && style != st {
+                        self.checkpoint();
+                        if let Some(e) = self.board.edges.iter_mut().find(|e| e.id == eid) {
+                            e.style = st;
+                        }
+                    }
+                }
+            }
         });
     }
 
@@ -768,11 +798,16 @@ impl TableauApp {
             self.cam.offset += resp.drag_delta();
         }
 
+        self.update_hover(origin, pointer, space);
+
         // --- Bouton principal
         if resp.drag_started_by(PointerButton::Primary)
             && let Some(sp) = press
         {
-            self.begin_drag(origin, sp, space, shift);
+            match self.plus_hit(origin, sp) {
+                Some((id, side)) if !space => self.begin_plus_drag(id, side),
+                _ => self.begin_drag(origin, sp, space, shift),
+            }
         }
         if resp.dragged_by(PointerButton::Primary)
             && let Some(cur) = pointer
@@ -786,10 +821,16 @@ impl TableauApp {
         if resp.clicked()
             && let Some(sp) = pointer
         {
-            let w = to_world(self, sp);
-            self.click(w, shift);
+            match self.plus_hit(origin, sp) {
+                Some((id, side)) => self.create_next(id, side),
+                None => {
+                    let w = to_world(self, sp);
+                    self.click(w, shift);
+                }
+            }
         }
         if resp.double_clicked()
+            && self.now - self.last_plus_click > 0.6
             && let Some(sp) = pointer
         {
             let w = to_world(self, sp);
@@ -804,6 +845,8 @@ impl TableauApp {
                 if ui.input(|i| i.pointer.primary_down()) { CursorIcon::Grabbing } else { CursorIcon::Grab }
             } else if self.tool != Tool::Select {
                 CursorIcon::Crosshair
+            } else if self.plus_hit(origin, sp).is_some() {
+                CursorIcon::PointingHand
             } else if self.handle_hit(origin, sp).is_some() || matches!(self.drag, Drag::Resize { .. }) {
                 CursorIcon::ResizeNwSe
             } else if self.board.node_at(to_world(self, sp)).is_some() {
@@ -815,6 +858,10 @@ impl TableauApp {
         }
 
         // --- Dessin
+        let fp = route::fingerprint(&self.board);
+        if fp != self.routes.0 || self.routes.1.len() != self.board.edges.len() {
+            self.routes = (fp, route::route_all(&self.board));
+        }
         let painter = painter.with_clip_rect(area);
         painter.rect_filled(area, CornerRadius::ZERO, CANVAS_BG);
         self.draw_grid(&painter, area);
@@ -890,7 +937,7 @@ impl TableauApp {
             }
             Tool::Arrow => {
                 let from = self.board.node_at(w).map_or(End::Point(w), End::Node);
-                self.drag = Drag::Arrow { from, start: w, cur: w };
+                self.drag = Drag::Arrow { from, start: w, cur: w, spawn: false };
             }
             t => {
                 if let Some(kind) = t.kind() {
@@ -950,18 +997,23 @@ impl TableauApp {
                 };
                 self.create_node(kind, r);
             }
-            Drag::Arrow { from, start, cur } => {
+            Drag::Arrow { from, start, cur, spawn } => {
                 let to = match self.board.node_at(cur) {
                     Some(id) if End::Node(id) != from => End::Node(id),
                     _ => End::Point(cur),
                 };
+                if spawn {
+                    self.finish_plus_drag(from, to, start, cur);
+                    return;
+                }
                 let degenerate = match (from, to) {
                     (End::Node(_), End::Node(_)) => false,
                     _ => (cur - start).length() < 12.0,
                 };
                 if !degenerate {
                     self.checkpoint();
-                    let id = self.board.add_edge(from, to, if self.color == PALETTE[0].1 { DEFAULT_TEXT_COLOR } else { self.color });
+                    let color = if self.color == PALETTE[0].1 { DEFAULT_TEXT_COLOR } else { self.color };
+                    let id = self.board.add_edge(from, to, color, EdgeStyle::Elbow);
                     self.selection.clear();
                     self.selected_edge = Some(id);
                     self.tool = Tool::Select;
@@ -1133,13 +1185,13 @@ impl TableauApp {
     fn draw_edges(&self, painter: &egui::Painter, origin: Pos2) {
         let z = self.cam.zoom;
         for e in &self.board.edges {
-            let Some((a, b)) = self.board.edge_segment(e) else { continue };
-            let (a, b) = (self.cam.to_screen(origin, a), self.cam.to_screen(origin, b));
-            let selected = self.selected_edge == Some(e.id);
-            if selected {
-                painter.line_segment([a, b], Stroke::new((2.0 * z).max(1.5) + 5.0, ACCENT.gamma_multiply(0.35)));
+            let Some(path) = self.routes.1.get(&e.id) else { continue };
+            let pts: Vec<Pos2> = path.iter().map(|p| self.cam.to_screen(origin, *p)).collect();
+            let width = (2.0 * z).max(1.5);
+            if self.selected_edge == Some(e.id) {
+                painter.add(Shape::line(rounded(&pts, 8.0 * z), Stroke::new(width + 5.0, ACCENT.gamma_multiply(0.35))));
             }
-            draw_arrow(painter, a, b, Stroke::new((2.0 * z).max(1.5), c32(e.color)), 12.0 * z.max(0.5));
+            draw_arrow(painter, &pts, Stroke::new(width, c32(e.color)), 12.0 * z.max(0.5), 8.0 * z);
         }
     }
 
@@ -1170,24 +1222,27 @@ impl TableauApp {
                     painter.rect_stroke(r, CornerRadius::same(4), s, StrokeKind::Inside);
                 }
             }
-            Drag::Arrow { from, cur, .. } => {
-                let start = match from {
-                    End::Node(id) => self.board.node(*id).map(|n| n.rect.center()).unwrap_or(*cur),
-                    End::Point(p) => *p,
+            Drag::Arrow { from, cur, spawn, .. } => {
+                let target = self.board.node_at(*cur).filter(|id| End::Node(*id) != *from);
+                let to = match target {
+                    Some(id) => End::Node(id),
+                    None => End::Point(*cur),
                 };
-                if let Some(target) = self.board.node_at(*cur).filter(|id| End::Node(*id) != *from)
-                    && let Some(n) = self.board.node(target)
-                {
+                if let Some(n) = target.and_then(|id| self.board.node(id)) {
                     let r = self.cam.rect_to_screen(origin, n.rect).expand(4.0);
                     painter.rect_stroke(r, CornerRadius::same(6), Stroke::new(2.0, ACCENT.gamma_multiply(0.6)), StrokeKind::Outside);
+                } else if *spawn
+                    && let End::Node(src) = from
+                    && let Some(n) = self.board.node(*src)
+                {
+                    // Aperçu de l'élément qui sera créé au lâcher.
+                    let ghost = self.cam.rect_to_screen(origin, Rect::from_center_size(*cur, n.rect.size()));
+                    draw_ghost(painter, ghost, n.kind);
                 }
-                draw_arrow(
-                    painter,
-                    self.cam.to_screen(origin, start),
-                    self.cam.to_screen(origin, *cur),
-                    Stroke::new(2.0, ACCENT),
-                    12.0,
-                );
+                if let Some(path) = route::route_with(&self.board, *from, to, EdgeStyle::Elbow, &self.occupied()) {
+                    let pts: Vec<Pos2> = path.iter().map(|p| self.cam.to_screen(origin, *p)).collect();
+                    draw_arrow(painter, &pts, Stroke::new(2.0, ACCENT), 12.0, 8.0 * self.cam.zoom);
+                }
             }
             _ => {
                 // Survol en mode flèche : montrer l'élément de départ.
@@ -1199,7 +1254,148 @@ impl TableauApp {
                     let r = self.cam.rect_to_screen(origin, n.rect).expand(4.0);
                     painter.rect_stroke(r, CornerRadius::same(6), Stroke::new(2.0, ACCENT.gamma_multiply(0.6)), StrokeKind::Outside);
                 }
+                self.draw_pluses(painter, origin, pointer);
             }
+        }
+    }
+
+    // ------------------------------------------------------------ Poignées « + »
+
+    /// Met à jour l'élément qui affiche ses « + ». On les garde visibles
+    /// pendant que la souris va de l'élément vers un « + ».
+    fn update_hover(&mut self, origin: Pos2, pointer: Option<Pos2>, space: bool) {
+        let active = self.tool == Tool::Select
+            && matches!(self.drag, Drag::None)
+            && self.editing.is_none()
+            && self.pending.is_none()
+            && !space;
+        let Some(sp) = pointer.filter(|_| active) else {
+            self.hover = None;
+            return;
+        };
+        let w = self.cam.to_world(origin, sp);
+        let accepts = |b: &Board, id: Id| b.node(id).is_some_and(|n| n.kind != Kind::Text);
+        if let Some(id) = self.board.node_at(w).filter(|id| accepts(&self.board, *id)) {
+            self.hover = Some(id);
+            return;
+        }
+        let keep = self.hover.filter(|id| {
+            self.board.node(*id).is_some_and(|n| {
+                self.cam.rect_to_screen(origin, n.rect).expand(PLUS_OFFSET + PLUS_RADIUS + 8.0).contains(sp)
+            })
+        });
+        self.hover = keep;
+    }
+
+    fn plus_targets(&self, origin: Pos2) -> Vec<(Id, Side, Pos2)> {
+        let Some(id) = self.hover else { return Vec::new() };
+        let Some(n) = self.board.node(id) else { return Vec::new() };
+        let sr = self.cam.rect_to_screen(origin, n.rect);
+        Side::ALL.iter().map(|s| (id, *s, s.anchor(sr) + s.normal() * PLUS_OFFSET)).collect()
+    }
+
+    fn plus_hit(&self, origin: Pos2, sp: Pos2) -> Option<(Id, Side)> {
+        if self.tool != Tool::Select || self.editing.is_some() {
+            return None;
+        }
+        self.plus_targets(origin)
+            .into_iter()
+            .find(|(_, _, c)| (*c - sp).length() <= PLUS_RADIUS + 4.0)
+            .map(|(id, s, _)| (id, s))
+    }
+
+    /// Clic sur un « + » : élément suivant, relié, prêt à recevoir du texte.
+    fn create_next(&mut self, id: Id, side: Side) {
+        self.stop_editing();
+        let before = self.board.clone();
+        if let Some((new, _)) = self.board.spawn_next(id, side, SPAWN_GAP, DEFAULT_TEXT_COLOR) {
+            self.selection = vec![new];
+            self.selected_edge = None;
+            self.hover = None;
+            self.last_plus_click = self.now;
+            if let Some(r) = self.board.node(new).map(|n| n.rect) {
+                self.ensure_visible(r);
+            }
+            self.begin_edit(new, before);
+        }
+    }
+
+    fn begin_plus_drag(&mut self, id: Id, side: Side) {
+        self.stop_editing();
+        if let Some(n) = self.board.node(id) {
+            let start = side.anchor(n.rect);
+            self.drag = Drag::Arrow { from: End::Node(id), start, cur: start, spawn: true };
+            self.hover = None;
+        }
+    }
+
+    /// Fin d'un glisser depuis un « + » : relie à l'élément visé,
+    /// ou crée un élément là où on lâche.
+    fn finish_plus_drag(&mut self, from: End, to: End, start: Pos2, cur: Pos2) {
+        let End::Node(src) = from else { return };
+        let before = self.board.clone();
+        match to {
+            End::Node(_) => {
+                let id = self.board.add_edge(from, to, DEFAULT_TEXT_COLOR, EdgeStyle::Elbow);
+                self.history.push(before);
+                self.changed();
+                self.selection.clear();
+                self.selected_edge = Some(id);
+            }
+            End::Point(_) if (cur - start).length() < 30.0 => {}
+            End::Point(_) => {
+                let Some((kind, color, size)) = self.board.node(src).map(|n| (n.kind, n.color, n.rect.size())) else { return };
+                let new = self.board.add_node(kind, Rect::from_center_size(cur, size), color);
+                self.board.add_edge(from, End::Node(new), DEFAULT_TEXT_COLOR, EdgeStyle::Elbow);
+                self.selection = vec![new];
+                self.selected_edge = None;
+                self.begin_edit(new, before);
+            }
+        }
+    }
+
+    /// Fait défiler la vue pour que `r` (monde) soit entièrement visible.
+    fn ensure_visible(&mut self, r: Rect) {
+        let view = Rect::from_min_size(Pos2::ZERO, self.canvas_size).shrink(40.0);
+        let sr = self.cam.rect_to_screen(Pos2::ZERO, r);
+        let shift = |lo: f32, hi: f32, vlo: f32, vhi: f32| {
+            if lo < vlo || hi - lo > vhi - vlo {
+                vlo - lo
+            } else if hi > vhi {
+                vhi - hi
+            } else {
+                0.0
+            }
+        };
+        self.cam.offset += vec2(shift(sr.min.x, sr.max.x, view.min.x, view.max.x), shift(sr.min.y, sr.max.y, view.min.y, view.max.y));
+    }
+
+    /// Segments des flèches existantes, pour que les aperçus les évitent.
+    fn occupied(&self) -> Vec<route::Segment> {
+        self.routes.1.values().flat_map(|p| p.windows(2).map(|w| (w[0], w[1]))).collect()
+    }
+
+    fn draw_pluses(&self, painter: &egui::Painter, origin: Pos2, pointer: Option<Pos2>) {
+        for (id, side, c) in self.plus_targets(origin) {
+            let hot = pointer.is_some_and(|p| (p - c).length() <= PLUS_RADIUS + 4.0);
+            if hot && let Some(slot) = self.board.next_slot(id, side, SPAWN_GAP) {
+                // Aperçu : l'élément et la flèche qui seraient créés.
+                let kind = self.board.node(id).map_or(Kind::Rect, |n| n.kind);
+                let ghost = self.cam.rect_to_screen(origin, slot);
+                draw_ghost(painter, ghost, kind);
+                let mut tmp = self.board.clone();
+                let new = tmp.add_node(kind, slot, [0; 4]);
+                if let Some(path) = route::route_with(&tmp, End::Node(id), End::Node(new), EdgeStyle::Elbow, &self.occupied()) {
+                    let pts: Vec<Pos2> = path.iter().map(|p| self.cam.to_screen(origin, *p)).collect();
+                    draw_arrow(painter, &pts, Stroke::new(1.5, ACCENT.gamma_multiply(0.6)), 10.0, 8.0 * self.cam.zoom);
+                }
+            }
+            let (fill, ink) = if hot { (ACCENT, Color32::WHITE) } else { (Color32::WHITE, ACCENT) };
+            painter.circle_filled(c + vec2(0.0, 1.0), PLUS_RADIUS, Color32::from_black_alpha(25));
+            painter.circle(c, PLUS_RADIUS, fill, Stroke::new(1.5, ACCENT));
+            let a = PLUS_RADIUS * 0.5;
+            painter.line_segment([c - vec2(a, 0.0), c + vec2(a, 0.0)], Stroke::new(2.0, ink));
+            painter.line_segment([c - vec2(0.0, a), c + vec2(0.0, a)], Stroke::new(2.0, ink));
         }
     }
 
@@ -1266,19 +1462,63 @@ impl TableauApp {
     }
 }
 
-fn draw_arrow(painter: &egui::Painter, a: Pos2, b: Pos2, stroke: Stroke, head: f32) {
-    painter.line_segment([a, b], stroke);
+/// Adoucit les coudes d'une ligne brisée (arcs de rayon `radius`).
+fn rounded(pts: &[Pos2], radius: f32) -> Vec<Pos2> {
+    if pts.len() < 3 || radius < 0.5 {
+        return pts.to_vec();
+    }
+    let mut out = vec![pts[0]];
+    for w in pts.windows(3) {
+        let (a, v, b) = (w[0], w[1], w[2]);
+        let (din, dout) = (v - a, b - v);
+        let r = radius.min(din.length() / 2.0).min(dout.length() / 2.0);
+        if r < 0.5 {
+            out.push(v);
+            continue;
+        }
+        let p0 = v - din.normalized() * r;
+        let p2 = v + dout.normalized() * r;
+        for i in 0..=6 {
+            let t = i as f32 / 6.0;
+            let u = 1.0 - t;
+            out.push((p0.to_vec2() * u * u + v.to_vec2() * 2.0 * u * t + p2.to_vec2() * t * t).to_pos2());
+        }
+    }
+    out.push(*pts.last().unwrap());
+    out
+}
+
+/// Ligne brisée terminée par une pointe pleine.
+fn draw_arrow(painter: &egui::Painter, pts: &[Pos2], stroke: Stroke, head: f32, radius: f32) {
+    if pts.len() < 2 {
+        return;
+    }
+    let (a, b) = (pts[pts.len() - 2], pts[pts.len() - 1]);
     let d = b - a;
-    if d.length() < 1.0 {
+    if d.length() < 0.5 {
         return;
     }
     let dir = d.normalized();
-    let head = head.min(d.length() * 0.6);
+    let head = head.min(d.length() * 0.8).max(4.0);
+    // La ligne s'arrête à la base de la pointe pour ne pas dépasser.
+    let mut line = pts.to_vec();
+    *line.last_mut().unwrap() = b - dir * head * 0.7;
+    painter.add(Shape::line(rounded(&line, radius), stroke));
     let rot = |v: Vec2, ang: f32| vec2(v.x * ang.cos() - v.y * ang.sin(), v.x * ang.sin() + v.y * ang.cos());
     let back = -dir * head;
-    let p1 = b + rot(back, 0.45);
-    let p2 = b + rot(back, -0.45);
-    painter.add(Shape::convex_polygon(vec![b, p1, p2], stroke.color, Stroke::NONE));
+    painter.add(Shape::convex_polygon(vec![b, b + rot(back, 0.45), b + rot(back, -0.45)], stroke.color, Stroke::NONE));
+}
+
+/// Silhouette en pointillés d'un élément à venir.
+fn draw_ghost(painter: &egui::Painter, r: Rect, kind: Kind) {
+    painter.rect_filled(r, CornerRadius::same(4), ACCENT.gamma_multiply(0.06));
+    let stroke = Stroke::new(1.5, ACCENT.gamma_multiply(0.7));
+    if kind == Kind::Ellipse {
+        painter.add(Shape::ellipse_stroke(r.center(), r.size() / 2.0, stroke));
+    } else {
+        let c = [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()];
+        painter.extend(Shape::dashed_line(&c, stroke, 6.0, 4.0));
+    }
 }
 
 impl eframe::App for TableauApp {

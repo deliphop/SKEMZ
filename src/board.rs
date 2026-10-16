@@ -4,6 +4,7 @@
 //! permet de le tester (voir les tests en bas du fichier).
 
 use egui::{Pos2, Rect, Vec2, vec2};
+use crate::route::{self, Side};
 use serde::{Deserialize, Serialize};
 
 pub type Id = u64;
@@ -66,12 +67,25 @@ pub enum End {
     Point(Pos2),
 }
 
+/// Forme du tracé d'une flèche.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EdgeStyle {
+    /// Angles droits, côtés choisis automatiquement.
+    #[default]
+    Elbow,
+    /// Ligne droite de bord à bord.
+    Straight,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Edge {
     pub id: Id,
     pub from: End,
     pub to: End,
     pub color: [u8; 4],
+    /// Absent des fichiers de la version 0.1 : coudé par défaut.
+    #[serde(default)]
+    pub style: EdgeStyle,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -102,9 +116,9 @@ impl Board {
         id
     }
 
-    pub fn add_edge(&mut self, from: End, to: End, color: [u8; 4]) -> Id {
+    pub fn add_edge(&mut self, from: End, to: End, color: [u8; 4], style: EdgeStyle) -> Id {
         let id = self.alloc_id();
-        self.edges.push(Edge { id, from, to, color });
+        self.edges.push(Edge { id, from, to, color, style });
         id
     }
 
@@ -123,12 +137,13 @@ impl Board {
 
     /// Flèche la plus proche du point, à moins de `tolerance` unités monde.
     pub fn edge_at(&self, p: Pos2, tolerance: f32) -> Option<Id> {
+        let routes = route::route_all(self);
         self.edges
             .iter()
             .rev()
             .filter_map(|e| {
-                let (a, b) = self.edge_segment(e)?;
-                let d = dist_to_segment(p, a, b);
+                let path = routes.get(&e.id)?;
+                let d = route::dist_to_polyline(p, path);
                 (d <= tolerance).then_some((e.id, d))
             })
             .min_by(|x, y| x.1.total_cmp(&y.1))
@@ -139,23 +154,41 @@ impl Board {
         self.nodes.iter().filter(|n| area.intersects(n.rect)).map(|n| n.id).collect()
     }
 
-    fn end_center(&self, end: End) -> Option<Pos2> {
-        match end {
-            End::Node(id) => self.node(id).map(|n| n.rect.center()),
-            End::Point(p) => Some(p),
-        }
+    /// Tracé isolé d'une flèche (les tests s'en servent).
+    #[cfg(test)]
+    pub fn edge_route(&self, e: &Edge) -> Option<Vec<Pos2>> {
+        route::route(self, e.from, e.to, e.style)
     }
 
-    /// Segment à dessiner : de bord à bord quand la flèche relie des éléments.
-    /// `None` si une extrémité pointe vers un élément disparu.
-    pub fn edge_segment(&self, e: &Edge) -> Option<(Pos2, Pos2)> {
-        let a = self.end_center(e.from)?;
-        let b = self.end_center(e.to)?;
-        let clip = |end: End, inside: Pos2, outside: Pos2| match end {
-            End::Node(id) => self.node(id).map_or(inside, |n| clip_to_border(n, inside, outside)),
-            End::Point(p) => p,
-        };
-        Some((clip(e.from, a, b), clip(e.to, b, a)))
+    /// Emplacement libre pour un nouvel élément de même taille, du côté `side`
+    /// de l'élément `id`, à `gap` de distance. Décale perpendiculairement
+    /// tant que la place est prise.
+    pub fn next_slot(&self, id: Id, side: Side, gap: f32) -> Option<Rect> {
+        let src = self.node(id)?.rect;
+        let size = src.size();
+        let n = side.normal();
+        let base = src.translate(vec2(n.x * (size.x + gap), n.y * (size.y + gap)));
+        let perp = vec2(n.y.abs(), n.x.abs());
+        let step = perp * ((perp.x * size.x + perp.y * size.y) + gap * 0.5);
+        let free = |r: Rect| !self.nodes.iter().any(|o| o.rect.expand(gap * 0.25).intersects(r));
+        (0..12)
+            .map(|k: i32| {
+                // 0, +1, -1, +2, -2, ...
+                let m = if k % 2 == 1 { (k + 1) / 2 } else { -(k / 2) };
+                base.translate(step * m as f32)
+            })
+            .find(|r| free(*r))
+            .or(Some(base))
+    }
+
+    /// Crée l'élément suivant (même type et couleur) relié par une flèche.
+    /// Renvoie (nouvel élément, nouvelle flèche).
+    pub fn spawn_next(&mut self, id: Id, side: Side, gap: f32, edge_color: [u8; 4]) -> Option<(Id, Id)> {
+        let rect = self.next_slot(id, side, gap)?;
+        let (kind, color) = self.node(id).map(|n| (n.kind, n.color))?;
+        let new = self.add_node(kind, rect, color);
+        let edge = self.add_edge(End::Node(id), End::Node(new), edge_color, EdgeStyle::Elbow);
+        Some((new, edge))
     }
 
     /// Supprime des éléments et toutes les flèches qui y sont attachées.
@@ -201,7 +234,7 @@ impl Board {
                 End::Node(id) => End::Node(map[&id]),
                 p => p,
             };
-            self.add_edge(remap(e.from), remap(e.to), e.color);
+            self.add_edge(remap(e.from), remap(e.to), e.color, e.style);
         }
         ids.iter().filter_map(|id| map.get(id).copied()).collect()
     }
@@ -227,27 +260,6 @@ impl Board {
         let max = b.nodes.iter().map(|n| n.id).chain(b.edges.iter().map(|e| e.id)).max().unwrap_or(0);
         Ok(Board { next_id: b.next_id.max(max + 1), ..b })
     }
-}
-
-/// Point où le segment centre→`toward` sort de l'élément.
-fn clip_to_border(n: &Node, center: Pos2, toward: Pos2) -> Pos2 {
-    let d = toward - center;
-    if d.length_sq() < 1e-6 {
-        return center;
-    }
-    let half = n.rect.size() / 2.0;
-    let t = match n.kind {
-        Kind::Ellipse => {
-            let k = (d.x / half.x).powi(2) + (d.y / half.y).powi(2);
-            1.0 / k.sqrt()
-        }
-        _ => {
-            let tx = if d.x.abs() > 1e-6 { half.x / d.x.abs() } else { f32::INFINITY };
-            let ty = if d.y.abs() > 1e-6 { half.y / d.y.abs() } else { f32::INFINITY };
-            tx.min(ty)
-        }
-    };
-    center + d * t.min(1.0)
 }
 
 pub fn dist_to_segment(p: Pos2, a: Pos2, b: Pos2) -> f32 {
@@ -410,8 +422,8 @@ mod tests {
         let mut b = Board::default();
         let a = b.add_node(Kind::Rect, r(0., 0., 10., 10.), Y);
         let c = b.add_node(Kind::Rect, r(100., 0., 10., 10.), Y);
-        b.add_edge(End::Node(a), End::Node(c), Y);
-        b.add_edge(End::Point(p(0., 200.)), End::Point(p(50., 200.)), Y);
+        b.add_edge(End::Node(a), End::Node(c), Y, EdgeStyle::Elbow);
+        b.add_edge(End::Point(p(0., 200.)), End::Point(p(50., 200.)), Y, EdgeStyle::Elbow);
         b.delete_nodes(&[a]);
         assert_eq!(b.nodes.len(), 1);
         assert_eq!(b.edges.len(), 1, "seule la flèche libre doit rester");
@@ -422,8 +434,9 @@ mod tests {
         let mut b = Board::default();
         let a = b.add_node(Kind::Rect, r(0., 0., 100., 100.), Y);
         let c = b.add_node(Kind::Rect, r(300., 0., 100., 100.), Y);
-        let e = b.add_edge(End::Node(a), End::Node(c), Y);
-        let (s, t) = b.edge_segment(b.edges.iter().find(|x| x.id == e).unwrap()).unwrap();
+        let e = b.add_edge(End::Node(a), End::Node(c), Y, EdgeStyle::Straight);
+        let path = b.edge_route(b.edges.iter().find(|x| x.id == e).unwrap()).unwrap();
+        let (s, t) = (path[0], path[1]);
         assert!((s.x - 100.).abs() < 0.01 && (s.y - 50.).abs() < 0.01, "{s:?}");
         assert!((t.x - 300.).abs() < 0.01 && (t.y - 50.).abs() < 0.01, "{t:?}");
         assert_eq!(b.edge_at(p(200., 52.), 5.), Some(e));
@@ -433,7 +446,7 @@ mod tests {
     #[test]
     fn ellipse_clip_lands_on_ellipse() {
         let n = Node { id: 1, kind: Kind::Ellipse, rect: r(0., 0., 200., 100.), text: String::new(), color: Y };
-        let q = clip_to_border(&n, n.rect.center(), p(1000., 400.));
+        let q = route::clip_to_border(&n, n.rect.center(), p(1000., 400.));
         let d = (q - n.rect.center()) / vec2(100., 50.);
         assert!((d.x * d.x + d.y * d.y - 1.0).abs() < 1e-3);
     }
@@ -443,7 +456,7 @@ mod tests {
         let mut b = Board::default();
         let a = b.add_node(Kind::Sticky, r(1., 2., 3., 4.), Y);
         b.node_mut(a).unwrap().text = "Accents éàü & \"guillemets\"\nligne 2".into();
-        b.add_edge(End::Node(a), End::Point(p(9., 9.)), Y);
+        b.add_edge(End::Node(a), End::Point(p(9., 9.)), Y, EdgeStyle::Elbow);
         let back = Board::from_json(&b.to_json()).unwrap();
         assert_eq!(back, b);
 
@@ -466,8 +479,8 @@ mod tests {
         let a = b.add_node(Kind::Rect, r(0., 0., 10., 10.), Y);
         let c = b.add_node(Kind::Rect, r(50., 0., 10., 10.), Y);
         let outside = b.add_node(Kind::Rect, r(200., 0., 10., 10.), Y);
-        b.add_edge(End::Node(a), End::Node(c), Y);
-        b.add_edge(End::Node(c), End::Node(outside), Y);
+        b.add_edge(End::Node(a), End::Node(c), Y, EdgeStyle::Elbow);
+        b.add_edge(End::Node(c), End::Node(outside), Y, EdgeStyle::Elbow);
         let new = b.duplicate(&[a, c], vec2(20., 20.));
         assert_eq!(new.len(), 2);
         assert_eq!(b.nodes.len(), 5);
@@ -483,6 +496,34 @@ mod tests {
         b.delete_nodes(&[id]);
         assert_ne!(before, b, "le compteur d'ids a avancé");
         assert!(before.same_content(&b));
+    }
+
+    #[test]
+    fn old_files_without_style_load_as_elbow() {
+        let json = r#"{"version":1,"next_id":3,"nodes":[],"edges":[{"id":2,"from":{"Point":{"x":0.0,"y":0.0}},"to":{"Point":{"x":5.0,"y":5.0}},"color":[0,0,0,255]}]}"#;
+        let b = Board::from_json(json).unwrap();
+        assert_eq!(b.edges[0].style, EdgeStyle::Elbow);
+    }
+
+    #[test]
+    fn spawn_next_places_a_linked_copy_without_overlap() {
+        let mut b = Board::default();
+        let a = b.add_node(Kind::Sticky, r(0., 0., 100., 100.), Y);
+        // La place naturelle à droite est déjà prise.
+        b.add_node(Kind::Rect, r(200., 0., 100., 100.), Y);
+        let (n, e) = b.spawn_next(a, Side::Right, 100., Y).unwrap();
+        let new = b.node(n).unwrap().clone();
+        assert_eq!(new.kind, Kind::Sticky);
+        assert_eq!(new.rect.size(), vec2(100., 100.));
+        assert!(new.rect.min.x >= 200., "doit rester à droite");
+        for o in b.nodes.iter().filter(|o| o.id != n) {
+            assert!(!o.rect.intersects(new.rect), "chevauche {:?}", o.rect);
+        }
+        let edge = b.edges.iter().find(|x| x.id == e).unwrap();
+        assert_eq!((edge.from, edge.to), (End::Node(a), End::Node(n)));
+
+        let (up, _) = b.spawn_next(a, Side::Top, 100., Y).unwrap();
+        assert!(b.node(up).unwrap().rect.max.y <= -100. + 0.01);
     }
 
     #[test]

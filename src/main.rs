@@ -6,6 +6,7 @@
 mod app;
 mod board;
 mod files;
+mod route;
 
 fn main() -> eframe::Result {
     // Un fichier peut être passé en argument : `tableau mon-plan.board`
