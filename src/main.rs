@@ -5,8 +5,13 @@
 
 mod app;
 mod board;
+mod export;
 mod files;
+mod fonts;
+mod images;
+mod lists;
 mod route;
+mod text;
 
 fn main() -> eframe::Result {
     // Un fichier peut être passé en argument : `tableau mon-plan.board`

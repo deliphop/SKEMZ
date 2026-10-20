@@ -3,14 +3,19 @@
 //! Ce module ne dessine rien. Il est indépendant de l'interface, ce qui
 //! permet de le tester (voir les tests en bas du fichier).
 
-use egui::{Pos2, Rect, Vec2, vec2};
+use crate::fonts::FontChoice;
 use crate::route::{self, Side};
+use egui::{Pos2, Rect, Vec2, vec2};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::sync::Arc;
 
 pub type Id = u64;
 
 /// Version du format de fichier. À incrémenter si la structure change.
-pub const FORMAT_VERSION: u32 = 1;
+/// 2 : images, styles de texte. Une version plus ancienne de l'app refuse
+/// ces fichiers avec un message clair au lieu d'une erreur obscure.
+pub const FORMAT_VERSION: u32 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Kind {
@@ -18,6 +23,7 @@ pub enum Kind {
     Rect,
     Ellipse,
     Text,
+    Image,
 }
 
 impl Kind {
@@ -28,8 +34,47 @@ impl Kind {
             Kind::Rect => vec2(200.0, 120.0),
             Kind::Ellipse => vec2(160.0, 120.0),
             Kind::Text => vec2(220.0, 40.0),
+            Kind::Image => vec2(200.0, 200.0),
         }
     }
+
+    /// Ce type de forme peut-il porter du texte ?
+    pub fn has_text(self) -> bool {
+        self != Kind::Image
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TextAlign {
+    Left,
+    Center,
+    Right,
+}
+
+/// Mise en forme du texte d'une forme (s'applique au bloc entier).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TextStyle {
+    pub font: FontChoice,
+    /// Taille en unités du tableau ; `None` = taille par défaut du type.
+    pub size: Option<f32>,
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+    pub strike: bool,
+    /// `None` = alignement par défaut du type.
+    pub align: Option<TextAlign>,
+}
+
+pub const FONT_SIZES: [f32; 10] = [10.0, 12.0, 14.0, 16.0, 20.0, 24.0, 32.0, 40.0, 56.0, 72.0];
+
+/// Image importée, gardée dans le fichier pour qu'il reste autonome.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Asset {
+    pub mime: String,
+    /// Contenu en base64. `Arc` : l'historique d'annulation copie le tableau
+    /// à chaque étape, sans dupliquer les images.
+    pub data: Arc<str>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -41,9 +86,47 @@ pub struct Node {
     pub text: String,
     /// RGBA
     pub color: [u8; 4],
+    #[serde(default, skip_serializing_if = "is_default_style")]
+    pub style: TextStyle,
+    /// Clé de l'image dans `Board::assets` (formes de type `Image`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
+}
+
+fn is_default_style(s: &TextStyle) -> bool {
+    *s == TextStyle::default()
 }
 
 impl Node {
+    pub fn font_size(&self) -> f32 {
+        self.style.size.unwrap_or(match self.kind {
+            Kind::Text => 20.0,
+            _ => 16.0,
+        })
+    }
+
+    pub fn align(&self) -> TextAlign {
+        self.style.align.unwrap_or(match self.kind {
+            Kind::Rect | Kind::Ellipse => TextAlign::Center,
+            _ => TextAlign::Left,
+        })
+    }
+
+    /// Texte centré verticalement (sinon collé en haut).
+    pub fn valign_center(&self) -> bool {
+        matches!(self.kind, Kind::Rect | Kind::Ellipse)
+    }
+
+    /// Marge intérieure du texte, en unités du tableau.
+    pub fn padding(&self) -> f32 {
+        match self.kind {
+            Kind::Text => 4.0,
+            Kind::Ellipse => 22.0,
+            _ => 12.0,
+        }
+    }
+
+
     pub fn contains(&self, p: Pos2) -> bool {
         match self.kind {
             Kind::Ellipse => {
@@ -134,11 +217,15 @@ pub struct Board {
     /// Ordre = ordre d'affichage (le dernier est au-dessus).
     pub nodes: Vec<Node>,
     pub edges: Vec<Edge>,
+    /// Images importées, par clé de contenu (une image utilisée deux fois
+    /// n'est stockée qu'une fois).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub assets: BTreeMap<String, Asset>,
 }
 
 impl Default for Board {
     fn default() -> Self {
-        Self { version: FORMAT_VERSION, next_id: 1, nodes: Vec::new(), edges: Vec::new() }
+        Self { version: FORMAT_VERSION, next_id: 1, nodes: Vec::new(), edges: Vec::new(), assets: BTreeMap::new() }
     }
 }
 
@@ -151,8 +238,43 @@ impl Board {
 
     pub fn add_node(&mut self, kind: Kind, rect: Rect, color: [u8; 4]) -> Id {
         let id = self.alloc_id();
-        self.nodes.push(Node { id, kind, rect, text: String::new(), color });
+        self.nodes.push(Node { id, kind, rect, text: String::new(), color, style: TextStyle::default(), image: None });
         id
+    }
+
+    /// Ajoute une image (déjà encodée) et renvoie sa clé.
+    pub fn add_asset(&mut self, bytes: &[u8], mime: &str) -> String {
+        use base64::Engine;
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        bytes.hash(&mut h);
+        let key = format!("{:016x}-{}", h.finish(), bytes.len());
+        self.assets.entry(key.clone()).or_insert_with(|| Asset {
+            mime: mime.to_owned(),
+            data: base64::engine::general_purpose::STANDARD.encode(bytes).into(),
+        });
+        key
+    }
+
+    /// Ajoute une forme image.
+    pub fn add_image(&mut self, key: String, rect: Rect) -> Id {
+        let id = self.add_node(Kind::Image, rect, [255, 255, 255, 255]);
+        self.node_mut(id).expect("vient d'être créée").image = Some(key);
+        id
+    }
+
+    /// Retire les images que plus aucune forme n'utilise.
+    pub fn gc_assets(&mut self) {
+        let used: std::collections::HashSet<&String> = self.nodes.iter().filter_map(|n| n.image.as_ref()).collect();
+        let unused: Vec<String> = self.assets.keys().filter(|k| !used.contains(k)).cloned().collect();
+        for k in unused {
+            self.assets.remove(&k);
+        }
+    }
+
+    /// Le fichier a-t-il besoin du format 2 (images, texte mis en forme) ?
+    fn needs_v2(&self) -> bool {
+        self.nodes.iter().any(|n| n.kind == Kind::Image || !is_default_style(&n.style))
     }
 
     pub fn add_edge(&mut self, from: End, to: End, color: [u8; 4], style: EdgeStyle) -> Id {
@@ -225,8 +347,10 @@ impl Board {
     /// Renvoie (nouvel élément, nouvelle flèche).
     pub fn spawn_next(&mut self, id: Id, side: Side, gap: f32, edge_color: [u8; 4]) -> Option<(Id, Id)> {
         let rect = self.next_slot(id, side, gap)?;
-        let (kind, color) = self.node(id).map(|n| (n.kind, n.color))?;
+        let (kind, color, style) = self.node(id).map(|n| (n.kind, n.color, n.style.clone()))?;
         let new = self.add_node(kind, rect, color);
+        // La forme suivante garde la mise en forme du texte.
+        self.node_mut(new).expect("vient d'être créée").style = style;
         let edge = self.add_edge(End::Node(id), End::Node(new), edge_color, EdgeStyle::Elbow);
         Some((new, edge))
     }
@@ -327,7 +451,15 @@ impl Board {
         let mut map = std::collections::HashMap::new();
         for n in &other.nodes {
             let id = self.add_node(n.kind, n.rect.translate(offset), n.color);
-            self.node_mut(id).expect("vient d'être créée").text = n.text.clone();
+            let copy = self.node_mut(id).expect("vient d'être créée");
+            copy.text = n.text.clone();
+            copy.style = n.style.clone();
+            copy.image = n.image.clone();
+            if let Some(key) = &n.image
+                && let Some(asset) = other.assets.get(key)
+            {
+                self.assets.entry(key.clone()).or_insert_with(|| asset.clone());
+            }
             map.insert(n.id, id);
         }
         let inside = |end: End| end.node_id().is_some_and(|id| map.contains_key(&id));
@@ -346,20 +478,32 @@ impl Board {
     }
 
     pub fn to_json(&self) -> String {
-        serde_json::to_string_pretty(self).expect("la sérialisation d'un Board ne peut pas échouer")
+        let mut b = self.clone();
+        b.gc_assets();
+        // Format 1 tant que possible : l'ancienne version de l'app peut encore l'ouvrir.
+        b.version = if b.needs_v2() { FORMAT_VERSION } else { 1 };
+        serde_json::to_string_pretty(&b).expect("la sérialisation d'un Board ne peut pas échouer")
     }
 
     pub fn from_json(s: &str) -> Result<Self, String> {
-        let b: Board = serde_json::from_str(s).map_err(|e| format!("Fichier illisible : {e}"))?;
-        if b.version > FORMAT_VERSION {
+        // La version d'abord : un fichier plus récent donne un message clair.
+        #[derive(Deserialize)]
+        struct Header {
+            version: u32,
+        }
+        if let Ok(h) = serde_json::from_str::<Header>(s)
+            && h.version > FORMAT_VERSION
+        {
             return Err(format!(
-                "Ce fichier vient d'une version plus récente (format {}, cette app lit le format {FORMAT_VERSION}).",
-                b.version
+                "Ce fichier vient d'une version plus récente de Tableau (format {}, celle-ci lit jusqu'au format {FORMAT_VERSION}).",
+                h.version
             ));
         }
+        let b: Board = serde_json::from_str(s).map_err(|e| format!("Fichier illisible : {e}"))?;
         // Protège contre un fichier modifié à la main avec des ids incohérents.
         let max = b.nodes.iter().map(|n| n.id).chain(b.edges.iter().map(|e| e.id)).max().unwrap_or(0);
-        Ok(Board { next_id: b.next_id.max(max + 1), ..b })
+        // En mémoire, un tableau est toujours au format courant.
+        Ok(Board { next_id: b.next_id.max(max + 1), version: FORMAT_VERSION, ..b })
     }
 }
 
@@ -536,7 +680,7 @@ mod tests {
 
     #[test]
     fn ellipse_clip_lands_on_ellipse() {
-        let n = Node { id: 1, kind: Kind::Ellipse, rect: r(0., 0., 200., 100.), text: String::new(), color: Y };
+        let n = Node { id: 1, kind: Kind::Ellipse, rect: r(0., 0., 200., 100.), text: String::new(), color: Y, style: TextStyle::default(), image: None };
         let q = route::clip_to_border(&n, n.rect.center(), p(1000., 400.));
         let d = (q - n.rect.center()) / vec2(100., 50.);
         assert!((d.x * d.x + d.y * d.y - 1.0).abs() < 1e-3);
@@ -561,7 +705,7 @@ mod tests {
     fn rejects_garbage_and_future_versions() {
         assert!(Board::from_json("pas du json").is_err());
         let future = Board { version: FORMAT_VERSION + 1, ..Board::default() };
-        assert!(Board::from_json(&future.to_json()).is_err());
+        assert!(Board::from_json(&serde_json::to_string(&future).unwrap()).is_err());
     }
 
     #[test]
@@ -603,6 +747,57 @@ mod tests {
         let copy = b.edges.last().unwrap();
         assert_eq!(copy.from, End::Pin { id: new[0], side: Side::Right, t: 0.2 });
         assert_eq!(copy.label, "MIDI");
+    }
+
+    #[test]
+    fn plain_boards_stay_readable_by_the_previous_version() {
+        let mut b = Board::default();
+        b.add_node(Kind::Rect, r(0., 0., 10., 10.), Y);
+        assert!(b.to_json().contains("\"version\": 1"));
+        b.nodes[0].style.bold = true;
+        assert!(b.to_json().contains("\"version\": 2"));
+    }
+
+    #[test]
+    fn future_versions_get_a_clear_message_even_with_unknown_content() {
+        let json = r#"{"version": 9, "nodes": [{"kind": "Hologramme"}]}"#;
+        assert!(Board::from_json(json).unwrap_err().contains("plus récente"));
+    }
+
+    #[test]
+    fn images_are_deduplicated_copied_and_collected() {
+        let mut b = Board::default();
+        let k1 = b.add_asset(b"png-bytes", "image/png");
+        let k2 = b.add_asset(b"png-bytes", "image/png");
+        assert_eq!(k1, k2);
+        let a = b.add_image(k1.clone(), r(0., 0., 50., 50.));
+        b.add_asset(b"orphan", "image/png");
+        let back = Board::from_json(&b.to_json()).unwrap();
+        assert_eq!(back.assets.len(), 1, "l'image orpheline n'est pas enregistrée");
+        assert_eq!(back.node(a).unwrap().image.as_deref(), Some(k1.as_str()));
+
+        let mut other = Board::default();
+        let new = other.import(&b, vec2(10., 10.));
+        assert_eq!(other.node(new[0]).unwrap().kind, Kind::Image);
+        assert!(other.assets.contains_key(&k1), "le coller emporte l'image avec lui");
+    }
+
+    #[test]
+    fn styles_roundtrip() {
+        let mut b = Board::default();
+        let a = b.add_node(Kind::Sticky, r(0., 0., 10., 10.), Y);
+        b.nodes[0].style = TextStyle {
+            font: FontChoice::Serif,
+            size: Some(32.),
+            bold: true,
+            italic: true,
+            underline: true,
+            strike: false,
+            align: Some(TextAlign::Right),
+        };
+        let back = Board::from_json(&b.to_json()).unwrap();
+        assert_eq!(back.node(a).unwrap().style, b.nodes[0].style);
+        assert_eq!(back.node(a).unwrap().font_size(), 32.);
     }
 
     #[test]

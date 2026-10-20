@@ -31,12 +31,38 @@ pub fn pick_save(current: Option<&Path>) -> Option<PathBuf> {
     d.save_file().map(|p| with_extension(p))
 }
 
+/// Dialogue « Importer une image ».
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+pub fn pick_image() -> Option<PathBuf> {
+    rfd::FileDialog::new().add_filter("Image", &crate::images::EXTENSIONS).pick_file()
+}
+
+/// Dialogue « Enregistrer le PDF ».
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+pub fn pick_save_pdf(name: &str, dir: Option<&Path>) -> Option<PathBuf> {
+    let mut d = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).set_file_name(name);
+    if let Some(dir) = dir {
+        d = d.set_directory(dir);
+    }
+    d.save_file().map(|p| if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) { p } else { p.with_extension("pdf") })
+}
+
 // Sous Linux (machine de développement uniquement), pas de dialogue natif :
 // on utilise un fichier fixe dans le dossier personnel.
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn pick_open() -> Option<PathBuf> {
     let p = home().join(format!("tableau.{EXTENSION}"));
     p.exists().then_some(p)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+pub fn pick_image() -> Option<PathBuf> {
+    ["png", "svg", "jpg"].iter().map(|e| home().join(format!("logo.{e}"))).find(|p| p.exists())
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+pub fn pick_save_pdf(name: &str, _dir: Option<&Path>) -> Option<PathBuf> {
+    Some(home().join(name))
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
@@ -60,6 +86,13 @@ pub fn write_atomic(path: &Path, contents: &str) -> std::io::Result<()> {
         std::fs::create_dir_all(dir)?;
     }
     let tmp = path.with_extension(format!("{EXTENSION}.tmp"));
+    std::fs::write(&tmp, contents)?;
+    std::fs::rename(&tmp, path)
+}
+
+/// Comme `write_atomic`, pour un contenu binaire (PDF).
+pub fn write_bytes_atomic(path: &Path, contents: &[u8]) -> std::io::Result<()> {
+    let tmp = path.with_extension("tmp-tableau");
     std::fs::write(&tmp, contents)?;
     std::fs::rename(&tmp, path)
 }

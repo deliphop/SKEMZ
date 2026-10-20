@@ -29,6 +29,10 @@ Pour lancer sans créer l'app : `cargo run --release`.
 | Créer | Clic (taille par défaut) ou glisser (taille libre) avec l'outil choisi |
 | Texte libre | Double-clic dans le vide |
 | Éditer un texte | Double-clic sur l'élément, ou **Entrée** quand il est sélectionné. **Échap** pour terminer |
+| Mise en forme | Sélectionner une ou plusieurs formes (ou éditer) : une barre apparaît au-dessus. Police, taille, gras, italique, souligné, barré, alignement. Le style s'applique à tout le texte de la forme. **Cmd+B / Cmd+I / Cmd+U** marchent aussi pendant la frappe |
+| Listes | Taper `- ` (ou `* `) en début de ligne crée une puce. **Entrée** continue la liste, **Entrée** sur une puce vide en sort. **Tab / Maj+Tab** changent le niveau (• ◦ ▪). Boutons **• Liste** et **1. Liste** dans la barre ; les numéros se recalculent seuls |
+| Importer une image | **Fichier > Importer une image…** (**Maj+Cmd+K**) ou glisser un fichier PNG, JPEG ou SVG depuis le Finder. L'image est enregistrée dans le fichier `.board`. Redimensionner garde les proportions (**Maj** pour les libérer) |
+| Exporter en PDF | **Fichier > Exporter en PDF…** (**Cmd+E**). Format ajusté au contenu, A4 ou A3, orientation, tout le tableau ou seulement la sélection. Le PDF est vectoriel : texte sélectionnable, logos SVG nets |
 | Forme suivante | Survoler une forme fait apparaître 4 **+**. Clic : crée la forme suivante de ce côté, reliée par une flèche, prête à écrire. Glisser depuis un **+** : relie à l'élément visé, ou crée une forme là où tu lâches |
 | Relier | Outil flèche : glisser d'un élément à un autre. La flèche suit les éléments |
 | Style de flèche | Les flèches sont coudées et choisissent seules leurs côtés d'attache. Sélectionner une flèche affiche **Coudée / Droite** dans la barre |
@@ -44,13 +48,14 @@ Pour lancer sans créer l'app : `cargo run --release`.
 | Supprimer | **Retour arrière** ou **Suppr** |
 | Annuler / Rétablir | **Cmd+Z** / **Maj+Cmd+Z** |
 | Dupliquer | **Cmd+D** |
-| Copier / Coller | **Cmd+C** / **Cmd+V**. Coller du texte venant d'une autre app crée un post-it |
+| Copier / Coller | **Cmd+C** / **Cmd+V**, y compris avec les autres apps : coller du texte venu d'ailleurs crée un post-it |
 | Déplacer finement | Flèches du clavier (**Maj** = pas de 10) |
 | Fichier | **Cmd+N** nouveau, **Cmd+O** ouvrir, **Cmd+S** enregistrer, **Maj+Cmd+S** enregistrer sous |
 
 ## Où sont mes données ?
 
-- **Tes tableaux** : fichiers `.board` là où tu les enregistres. C'est du JSON lisible, que tu peux sauvegarder, versionner avec git ou ouvrir dans un éditeur de texte.
+- **Tes tableaux** : fichiers `.board` là où tu les enregistres. C'est du JSON lisible, que tu peux sauvegarder, versionner avec git ou ouvrir dans un éditeur de texte. Les images importées sont dedans (en base64) : un fichier se partage seul. Une image de plus de 3000 px est réduite à l'import.
+- **Compatibilité** : un fichier sans image ni texte mis en forme reste au format 1, lisible par la version 0.3. Avec ces nouveautés, il passe au format 2, que la 0.3 refusera d'ouvrir.
 - **La session en cours** : `~/Library/Application Support/Tableau/session.json`, réécrite quelques secondes après chaque modification et à la fermeture. Au lancement suivant, tu retrouves exactement ton travail, même non enregistré.
 
 Rien d'autre n'est écrit nulle part, et rien ne sort de la machine.
@@ -64,10 +69,13 @@ grep -rnE "TcpStream|UdpSocket|std::net" src/ || echo "aucun usage réseau"
 
 Pour une preuve à l'exécution : lance l'app, puis dans un Terminal `lsof -i -a -c tableau` ne doit rien afficher.
 
-## Limites connues (version 0.3)
+## Limites connues (version 0.4)
 
 - Un seul utilisateur, pas de collaboration.
-- Pas d'images, pas d'export PNG/PDF.
+- La mise en forme s'applique au bloc entier : pas de gras sur un seul mot.
+- Une ligne de liste trop longue revient à la marge gauche (pas de retrait suspendu).
+- Coller une image depuis le presse-papiers n'est pas pris en charge : passer par l'import ou le glisser-déposer.
+- Pas d'export PNG ni SVG, seulement PDF.
 - Pas de magnétisme (alignement automatique) ni de groupes.
 - Routage automatique : chaque flèche essaie plusieurs tracés (L, Z, U et couloirs parallèles) et garde le meilleur, en évitant les formes et les autres flèches. Des flèches qui partent du même point partagent un tronc ; accrochées à des points différents, elles gardent chacune leur couloir. Ce n'est pas un contournement complet : dans un tableau très dense, une flèche peut traverser une forme. Il reste alors l'ajustement à la main.
 - Sur une ellipse, un bout fixé se place toujours au milieu d'un côté.
@@ -82,3 +90,12 @@ Pour une preuve à l'exécution : lance l'app, puis dans un Terminal `lsof -i -a
 - `src/route.rs` : routage des flèches, testé.
 - `src/app.rs` : interface et interactions.
 - `src/files.rs` : enregistrement atomique, session, boîtes de dialogue.
+- `src/text.rs` : mise en page du texte, partagée par l'écran, l'éditeur et le PDF.
+- `src/lists.rs` : listes et indentation automatiques, testées.
+- `src/fonts.rs` : polices embarquées.
+- `src/images.rs` : import et affichage des images.
+- `src/export.rs` : export PDF (via SVG et svg2pdf).
+
+## Polices
+
+Inter, Poppins, Source Serif 4 et JetBrains Mono sont embarquées dans l'app (licence SIL Open Font License, textes dans `assets/fonts/`). Elles sont réduites aux alphabets latin, grec et cyrillique et aux symboles courants. Aucune police système n'est utilisée, pour que l'écran et le PDF soient identiques sur toutes les machines.

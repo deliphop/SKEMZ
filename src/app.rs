@@ -1,12 +1,19 @@
 //! Interface : barre d'outils, canvas infini, interactions souris/clavier.
 
-use crate::board::{self, Board, Camera, EdgeStyle, End, History, Id, Kind};
-use crate::route::{self, Side, Who};
+use crate::board::{self, Board, Camera, EdgeStyle, End, FONT_SIZES, History, Id, Kind, TextAlign, TextStyle};
+use crate::export::{self, CORNER, Orientation, Paper};
 use crate::files;
+use crate::fonts::FontChoice;
+use crate::images;
+use crate::lists::{self, ListKind};
+use crate::route::{self, Side, Who};
+use crate::text::{self, TEXT_DARK, c32, darker, is_dark};
 use egui::{
     Align, Color32, CornerRadius, CursorIcon, Event, FontId, Key, Modifiers, PointerButton, Pos2, Rect,
     Sense, Shape, Stroke, StrokeKind, TextEdit, Ui, Vec2, pos2, vec2,
 };
+use egui::text::{CCursor, CCursorRange, LayoutJob};
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -22,7 +29,6 @@ const PALETTE: [(&str, [u8; 4]); 8] = [
     ("Gris", [205, 205, 205, 255]),
     ("Noir", [40, 40, 40, 255]),
 ];
-const TEXT_DARK: Color32 = Color32::from_rgb(30, 30, 30);
 const ACCENT: Color32 = Color32::from_rgb(40, 120, 245);
 const CANVAS_BG: Color32 = Color32::from_rgb(244, 244, 241);
 const GRID_DOT: Color32 = Color32::from_rgb(205, 205, 200);
@@ -36,20 +42,37 @@ const PLUS_RADIUS: f32 = 10.0;
 const SPAWN_GAP: f32 = 100.0;
 /// Distance (pixels écran) sous laquelle une extrémité se fixe sur un bord.
 const PIN_SNAP: f32 = 16.0;
-/// Rayon des coudes dessinés, en unités monde.
-const CORNER: f32 = 14.0;
+/// Plus grand côté d'une image à l'import, en unités du tableau.
+const IMAGE_MAX: f32 = 400.0;
 
-fn c32(c: [u8; 4]) -> Color32 {
-    Color32::from_rgba_unmultiplied(c[0], c[1], c[2], c[3])
+/// Modification de mise en forme demandée par la barre ou un raccourci.
+#[derive(Clone, Copy)]
+enum StyleOp {
+    Font(FontChoice),
+    Size(f32),
+    Bold(bool),
+    Italic(bool),
+    Underline(bool),
+    Strike(bool),
+    Align(TextAlign),
 }
 
-fn darker(c: [u8; 4]) -> Color32 {
-    let f = |v: u8| (v as f32 * 0.55) as u8;
-    Color32::from_rgb(f(c[0]), f(c[1]), f(c[2]))
+impl StyleOp {
+    fn apply(self, s: &mut TextStyle) {
+        match self {
+            StyleOp::Font(f) => s.font = f,
+            StyleOp::Size(v) => s.size = Some(v),
+            StyleOp::Bold(v) => s.bold = v,
+            StyleOp::Italic(v) => s.italic = v,
+            StyleOp::Underline(v) => s.underline = v,
+            StyleOp::Strike(v) => s.strike = v,
+            StyleOp::Align(a) => s.align = Some(a),
+        }
+    }
 }
 
-fn is_dark(c: [u8; 4]) -> bool {
-    (0.299 * c[0] as f32 + 0.587 * c[1] as f32 + 0.114 * c[2] as f32) < 110.0
+fn edit_id(node: Id) -> egui::Id {
+    egui::Id::unique(("editeur", node))
 }
 
 // ---------------------------------------------------------------- État
@@ -148,11 +171,20 @@ pub struct TableauApp {
     clipboard: Option<(String, Board)>,
     pending: Option<Pending>,
     title: String,
+    /// Images prêtes pour l'écran, par (clé, résolution).
+    textures: HashMap<(String, u32), egui::TextureHandle>,
+    broken_images: HashSet<String>,
+    mods: Modifiers,
+    export_opts: export::Options,
+    export_open: bool,
+    files_hovered: bool,
+    last_ctx: egui::Context,
 }
 
 impl TableauApp {
     pub fn new(cc: &eframe::CreationContext<'_>, open: Option<PathBuf>) -> Self {
         cc.egui_ctx.set_theme(egui::Theme::Light);
+        crate::fonts::install(&cc.egui_ctx);
         let mut app = Self {
             board: Board::default(),
             history: History::default(),
@@ -182,6 +214,13 @@ impl TableauApp {
             clipboard: None,
             pending: None,
             title: String::new(),
+            textures: HashMap::new(),
+            broken_images: HashSet::new(),
+            mods: Modifiers::NONE,
+            export_opts: export::Options::default(),
+            export_open: false,
+            files_hovered: false,
+            last_ctx: cc.egui_ctx.clone(),
         };
         match open {
             Some(p) => app.open_path(p),
@@ -310,6 +349,9 @@ impl TableauApp {
     }
 
     fn start_editing(&mut self, id: Id) {
+        if !self.board.node(id).is_some_and(|n| n.kind.has_text()) {
+            return;
+        }
         self.stop_editing();
         let before = self.board.clone();
         self.begin_edit(id, before);
@@ -449,7 +491,7 @@ impl TableauApp {
     fn write_to(&mut self, p: PathBuf) {
         match files::write_atomic(&p, &self.board.to_json()) {
             Ok(()) => {
-                self.status = format!("Enregistré : {}", p.display());
+                self.status = format!("Enregistré : {}", file_label(&p));
                 self.path = Some(p);
                 self.dirty = false;
                 self.write_session();
@@ -484,7 +526,7 @@ impl TableauApp {
     fn open_path(&mut self, p: PathBuf) {
         match files::load(&p) {
             Ok(b) => {
-                self.status = format!("Ouvert : {}", p.display());
+                self.status = format!("Ouvert : {}", file_label(&p));
                 self.replace_board(b, Some(p));
             }
             Err(e) => self.status = e,
@@ -543,7 +585,7 @@ impl TableauApp {
     // ------------------------------------------------------------ Clavier
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
-        if self.pending.is_some() {
+        if self.pending.is_some() || self.export_open {
             return;
         }
         let cmd = Modifiers::COMMAND;
@@ -556,6 +598,37 @@ impl TableauApp {
             self.save_as();
         } else if save {
             self.save();
+        }
+        let (bold, italic, underline, export, import) = ctx.input_mut(|i| {
+            (
+                i.consume_key(cmd, Key::B),
+                i.consume_key(cmd, Key::I),
+                i.consume_key(cmd, Key::U),
+                i.consume_key(cmd, Key::E),
+                i.consume_key(cmd_shift, Key::K),
+            )
+        });
+        if bold || italic || underline {
+            let targets = self.format_targets();
+            if let Some(first) = targets.first().and_then(|id| self.board.node(*id)) {
+                let s = &first.style;
+                let op = if bold {
+                    StyleOp::Bold(!s.bold)
+                } else if italic {
+                    StyleOp::Italic(!s.italic)
+                } else {
+                    StyleOp::Underline(!s.underline)
+                };
+                self.apply_style(&targets, op);
+            }
+        }
+        if export {
+            self.stop_editing();
+            self.export_open = true;
+        }
+        if import {
+            self.stop_editing();
+            self.import_dialog();
         }
         if self.is_editing() {
             return;
@@ -715,32 +788,6 @@ impl TableauApp {
             if ui.button("Tout voir").on_hover_text(format!("{CMD}+1")).clicked() {
                 self.fit_all();
             }
-            if let Some(eid) = self.selected_edge
-                && let Some(style) = self.board.edges.iter().find(|e| e.id == eid).map(|e| e.style)
-            {
-                ui.separator();
-                ui.label("Flèche :");
-                for (st, label) in [(EdgeStyle::Elbow, "Coudée"), (EdgeStyle::Straight, "Droite")] {
-                    if ui.selectable_label(style == st, label).clicked() && style != st {
-                        self.checkpoint();
-                        if let Some(e) = self.board.edges.iter_mut().find(|e| e.id == eid) {
-                            e.style = st;
-                        }
-                    }
-                }
-                let manual = self.board.edge(eid).is_some_and(|e| !e.points.is_empty());
-                if ui
-                    .add_enabled(manual, egui::Button::new("Route auto"))
-                    .on_hover_text("Oublier les coudes posés à la main")
-                    .clicked()
-                {
-                    self.checkpoint();
-                    if let Some(e) = self.board.edge_mut(eid) {
-                        e.points.clear();
-                    }
-                }
-                ui.weak("Double-clic : étiquette");
-            }
         });
     }
 
@@ -759,6 +806,15 @@ impl TableauApp {
             if ui.add(egui::Button::new("Enregistrer sous…").shortcut_text(format!("Maj+{CMD}+S"))).clicked() {
                 self.save_as();
             }
+            ui.separator();
+            if ui.add(egui::Button::new("Importer une image…").shortcut_text(format!("Maj+{CMD}+K"))).clicked() {
+                self.stop_editing();
+                self.import_dialog();
+            }
+            if ui.add(egui::Button::new("Exporter en PDF…").shortcut_text(format!("{CMD}+E"))).clicked() {
+                self.stop_editing();
+                self.export_open = true;
+            }
         });
     }
 
@@ -769,11 +825,16 @@ impl TableauApp {
             ui.label(format!("{} élément(s), {} flèche(s)", self.board.nodes.len(), self.board.edges.len()));
             if !self.status.is_empty() {
                 ui.separator();
-                ui.label(&self.status);
+                ui.add(egui::Label::new(&self.status).truncate());
             }
-            ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                ui.weak(format!("Double-clic : éditer · Espace+glisser : déplacer la vue · {CMD}+molette ou pincer : zoom"));
-            });
+            // L'aide n'apparaît que si elle tient sans chevaucher le message.
+            let hint = format!("Double-clic : éditer · Espace+glisser : déplacer la vue · {CMD}+molette ou pincer : zoom");
+            let width = ui.painter().layout_no_wrap(hint.clone(), FontId::proportional(ui.style().text_styles[&egui::TextStyle::Body].size), Color32::GRAY).size().x;
+            if ui.available_width() > width + 24.0 {
+                ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                    ui.weak(hint);
+                });
+            }
         });
     }
 
@@ -852,6 +913,16 @@ impl TableauApp {
             )
         });
         let space = space && !self.is_editing();
+        self.mods = ui.input(|i| i.modifiers);
+
+        // --- Fichiers glissés depuis le Finder
+        let (dropped, hovering): (Vec<PathBuf>, bool) =
+            ui.input(|i| (i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect(), !i.raw.hovered_files.is_empty()));
+        self.files_hovered = hovering;
+        if !dropped.is_empty() {
+            let at = pointer.map(|p| to_world(self, p)).unwrap_or_else(|| to_world(self, area.center()));
+            self.import_images(dropped, at);
+        }
 
         // --- Déplacement de la vue au bouton du milieu
         if resp.dragged_by(PointerButton::Middle) || resp.dragged_by(PointerButton::Secondary) {
@@ -934,6 +1005,7 @@ impl TableauApp {
         if fp != self.routes.0 || self.routes.1.len() != self.board.edges.len() {
             self.routes = (fp, route::route_all(&self.board));
         }
+        self.prepare_textures(ui.ctx(), origin, area);
         let painter = painter.with_clip_rect(area);
         painter.rect_filled(area, CornerRadius::ZERO, CANVAS_BG);
         self.draw_grid(&painter, area);
@@ -941,11 +1013,18 @@ impl TableauApp {
         let grow = self.draw_nodes(&painter, origin);
         self.draw_overlays(&painter, origin, pointer);
 
-        // Les blocs de texte s'agrandissent pour contenir leur texte.
-        for (id, h) in grow {
-            if let Some(n) = self.board.node_mut(id) {
-                n.rect.max.y = n.rect.min.y + h;
+        // Les blocs de texte prennent la hauteur de leur texte.
+        if matches!(self.drag, Drag::None) {
+            for (id, h) in grow {
+                if let Some(n) = self.board.node_mut(id) {
+                    n.rect.max.y = n.rect.min.y + h;
+                }
             }
+        }
+        if self.files_hovered {
+            painter.rect_filled(area.shrink(8.0), CornerRadius::same(12), ACCENT.gamma_multiply(0.08));
+            painter.rect_stroke(area.shrink(8.0), CornerRadius::same(12), Stroke::new(2.0, ACCENT), StrokeKind::Inside);
+            painter.text(area.center(), egui::Align2::CENTER_CENTER, "Déposer l'image ici (PNG, JPEG, SVG)", FontId::proportional(18.0), ACCENT);
         }
 
         self.text_editor(ui, origin);
@@ -1039,7 +1118,14 @@ impl TableauApp {
             }
             Drag::Resize { id, orig, start, .. } => {
                 let (id, orig, start) = (*id, *orig, *start);
-                let max = (orig.max + (w - start)).max(orig.min + vec2(24.0, 24.0));
+                let mut max = (orig.max + (w - start)).max(orig.min + vec2(24.0, 24.0));
+                // Une image garde ses proportions (Maj pour les libérer).
+                if self.board.node(id).is_some_and(|n| n.kind == Kind::Image) && !self.mods.shift {
+                    let size = max - orig.min;
+                    let k = (size.x / orig.width().max(1.0)).max(size.y / orig.height().max(1.0));
+                    let k = k.max(24.0 / orig.width().min(orig.height()).max(1.0));
+                    max = orig.min + orig.size() * k;
+                }
                 if let Some(n) = self.board.node_mut(id) {
                     n.rect = Rect::from_min_max(orig.min, max);
                 }
@@ -1162,6 +1248,9 @@ impl TableauApp {
 
     fn double_click(&mut self, w: Pos2) {
         if let Some(id) = self.board.node_at(w) {
+            if !self.board.node(id).is_some_and(|n| n.kind.has_text()) {
+                return;
+            }
             if self.editing != Some(id) {
                 self.start_editing(id);
             }
@@ -1195,41 +1284,7 @@ impl TableauApp {
         }
     }
 
-    fn font_size(&self, kind: Kind) -> f32 {
-        let base = match kind {
-            Kind::Text => 20.0,
-            _ => 16.0,
-        };
-        // Tailles arrondies pour limiter le nombre de polices à rastériser.
-        ((base * self.cam.zoom * 2.0).round() / 2.0).clamp(1.0, 160.0)
-    }
-
-    fn padding(&self, kind: Kind) -> f32 {
-        let base = match kind {
-            Kind::Text => 4.0,
-            Kind::Ellipse => 22.0,
-            _ => 12.0,
-        };
-        base * self.cam.zoom
-    }
-
-    fn text_color(n: &board::Node) -> Color32 {
-        match n.kind {
-            Kind::Text => c32(n.color),
-            Kind::Sticky if is_dark(n.color) => Color32::WHITE,
-            _ => TEXT_DARK,
-        }
-    }
-
-    fn layout(painter: &egui::Painter, text: &str, size: f32, color: Color32, wrap: f32, center: bool) -> Arc<egui::Galley> {
-        let mut job = egui::text::LayoutJob::simple(text.to_owned(), FontId::proportional(size), color, wrap.max(1.0));
-        if center {
-            job.halign = Align::Center;
-        }
-        painter.layout_job(job)
-    }
-
-    /// Dessine les éléments ; renvoie les blocs de texte à agrandir.
+    /// Dessine les éléments ; renvoie les blocs de texte dont la hauteur change.
     fn draw_nodes(&self, painter: &egui::Painter, origin: Pos2) -> Vec<(Id, f32)> {
         let mut grow = Vec::new();
         let z = self.cam.zoom;
@@ -1256,7 +1311,11 @@ impl TableauApp {
                     painter.add(Shape::ellipse_filled(sr.center(), sr.size() / 2.0, c32(fill)));
                     painter.add(Shape::ellipse_stroke(sr.center(), sr.size() / 2.0, Stroke::new((2.0 * z).max(1.0), darker(n.color))));
                 }
+                Kind::Image => self.draw_image(painter, n, sr),
                 Kind::Text => {}
+            }
+            if !n.kind.has_text() {
+                continue;
             }
             if self.editing == Some(n.id) || n.text.is_empty() {
                 if n.kind == Kind::Text && self.editing != Some(n.id) {
@@ -1264,24 +1323,126 @@ impl TableauApp {
                 }
                 continue;
             }
-            let pad = self.padding(n.kind);
-            let inner = sr.shrink(pad);
-            let center = matches!(n.kind, Kind::Rect | Kind::Ellipse);
-            let g = Self::layout(painter, &n.text, self.font_size(n.kind), Self::text_color(n), inner.width(), center);
-            let pos = if center {
-                pos2(inner.center().x, inner.center().y - g.size().y / 2.0)
-            } else {
-                inner.min
-            };
+            let inner = text::inner(n, sr, z);
+            let g = painter.layout_job(text::job(n, &n.text, z, inner.width()));
+            let pos = text::galley_pos(n, inner, g.size());
             if n.kind == Kind::Text {
-                let needed = (g.size().y + 2.0 * pad) / z;
-                if needed > n.rect.height() + 0.5 {
+                let needed = g.size().y / z + 2.0 * n.padding();
+                if (needed - n.rect.height()).abs() > 0.5 {
                     grow.push((n.id, needed));
                 }
             }
             painter.with_clip_rect(sr.intersect(visible)).galley(pos, g, TEXT_DARK);
         }
         grow
+    }
+
+    // ------------------------------------------------------------ Images
+
+    /// Résolution de texture voulue pour une image affichée dans `sr`.
+    /// 0 = image matricielle (une seule texture, à sa taille).
+    fn image_bucket(&self, key: &str, sr: Rect, ppp: f32) -> u32 {
+        match self.board.assets.get(key) {
+            Some(a) if images::is_vector(a) => {
+                let px = (sr.width().max(sr.height()) * ppp).max(1.0) as u32;
+                px.next_power_of_two().clamp(128, images::MAX_TEXTURE_PX)
+            }
+            _ => 0,
+        }
+    }
+
+    /// Prépare les textures des images visibles (avant le dessin).
+    fn prepare_textures(&mut self, ctx: &egui::Context, origin: Pos2, area: Rect) {
+        let ppp = ctx.pixels_per_point();
+        let mut wanted = Vec::new();
+        for n in &self.board.nodes {
+            let Some(key) = &n.image else { continue };
+            let sr = self.cam.rect_to_screen(origin, n.rect);
+            if !sr.intersects(area) || self.broken_images.contains(key) {
+                continue;
+            }
+            let bucket = self.image_bucket(key, sr, ppp);
+            if !self.textures.contains_key(&(key.clone(), bucket)) {
+                wanted.push((key.clone(), bucket));
+            }
+        }
+        for (key, bucket) in wanted {
+            let Some(asset) = self.board.assets.get(&key) else {
+                self.broken_images.insert(key);
+                continue;
+            };
+            let px = if bucket == 0 { images::MAX_TEXTURE_PX } else { bucket };
+            match images::rasterize(asset, px) {
+                Ok(img) => {
+                    // Une seule résolution gardée par image vectorielle.
+                    self.textures.retain(|(k, _), _| *k != key);
+                    let tex = ctx.load_texture(format!("image-{key}-{bucket}"), img, egui::TextureOptions::LINEAR);
+                    self.textures.insert((key, bucket), tex);
+                }
+                Err(e) => {
+                    self.status = e;
+                    self.broken_images.insert(key);
+                }
+            }
+        }
+    }
+
+    fn draw_image(&self, painter: &egui::Painter, n: &board::Node, sr: Rect) {
+        let ppp = painter.ctx().pixels_per_point();
+        let tex = n.image.as_ref().and_then(|k| self.textures.get(&(k.clone(), self.image_bucket(k, sr, ppp))));
+        match tex {
+            Some(t) => {
+                painter.image(t.id(), sr, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+            }
+            None => {
+                painter.rect_filled(sr, CornerRadius::same(4), Color32::from_gray(228));
+                painter.rect_stroke(sr, CornerRadius::same(4), Stroke::new(1.0, Color32::from_gray(170)), StrokeKind::Inside);
+                painter.text(sr.center(), egui::Align2::CENTER_CENTER, "Image manquante", FontId::proportional(13.0), Color32::from_gray(110));
+            }
+        }
+    }
+
+    fn import_dialog(&mut self) {
+        if let Some(p) = files::pick_image() {
+            let at = self.cam.to_world(Pos2::ZERO, (self.canvas_size / 2.0).to_pos2());
+            self.import_images(vec![p], at);
+        }
+    }
+
+    /// Importe des images autour de `at` (monde). Une seule étape d'annulation.
+    fn import_images(&mut self, paths: Vec<PathBuf>, at: Pos2) {
+        self.stop_editing();
+        let before = self.board.clone();
+        let mut added = Vec::new();
+        let mut errors = Vec::new();
+        let mut center = at;
+        for p in paths {
+            if !images::has_image_extension(&p) {
+                errors.push(format!("{} : seules les images PNG, JPEG et SVG sont acceptées", file_label(&p)));
+                continue;
+            }
+            match images::import_file(&p) {
+                Ok(im) => {
+                    let key = self.board.add_asset(&im.bytes, im.mime);
+                    self.broken_images.remove(&key);
+                    let size = images::initial_size(im.size, IMAGE_MAX);
+                    added.push(self.board.add_image(key, Rect::from_center_size(center, size)));
+                    center += vec2(30.0, 30.0);
+                }
+                Err(e) => errors.push(format!("{} : {e}", file_label(&p))),
+            }
+        }
+        if !added.is_empty() {
+            self.history.push(before);
+            self.changed();
+            self.status = format!("{} image(s) importée(s)", added.len());
+            self.selection = added;
+            self.selected_edge = None;
+            self.tool = Tool::Select;
+        }
+        if !errors.is_empty() {
+            self.status = errors.join(" · ");
+        }
     }
 
     fn draw_edges(&self, painter: &egui::Painter, origin: Pos2) {
@@ -1307,7 +1468,7 @@ impl TableauApp {
             let Some(path) = self.routes.1.get(&e.id) else { continue };
             let at = self.cam.to_screen(origin, route::point_at(path, 0.5));
             let color = if is_dark(e.color) { c32(e.color) } else { darker(e.color) };
-            let g = Self::layout(painter, &e.label, self.label_size(), color, f32::INFINITY, false);
+            let g = painter.layout_no_wrap(e.label.clone(), FontId::proportional(self.label_size()), color);
             let r = Rect::from_center_size(at, g.size());
             painter.rect_filled(r.expand2(vec2(6.0, 2.0) * z.max(0.5)), CornerRadius::same(3), CANVAS_BG);
             painter.galley(r.min, g, color);
@@ -1315,7 +1476,7 @@ impl TableauApp {
     }
 
     fn label_size(&self) -> f32 {
-        ((15.0 * self.cam.zoom * 2.0).round() / 2.0).clamp(1.0, 120.0)
+        ((export::LABEL_SIZE * self.cam.zoom * 2.0).round() / 2.0).clamp(1.0, 120.0)
     }
 
     fn draw_overlays(&self, painter: &egui::Painter, origin: Pos2, pointer: Option<Pos2>) {
@@ -1408,7 +1569,7 @@ impl TableauApp {
             return;
         }
         let w = self.cam.to_world(origin, sp);
-        let accepts = |b: &Board, id: Id| b.node(id).is_some_and(|n| n.kind != Kind::Text);
+        let accepts = |b: &Board, id: Id| b.node(id).is_some_and(|n| !matches!(n.kind, Kind::Text | Kind::Image));
         if let Some(id) = self.board.node_at(w).filter(|id| accepts(&self.board, *id)) {
             self.hover = Some(id);
             return;
@@ -1712,35 +1873,380 @@ impl TableauApp {
 
     fn text_editor(&mut self, ui: &mut Ui, origin: Pos2) {
         let Some(id) = self.editing else { return };
-        let Some(n) = self.board.node(id) else {
+        let Some(n) = self.board.node(id).cloned() else {
             self.editing = None;
             return;
         };
-        let kind = n.kind;
-        let color = Self::text_color(n);
-        let inner = self.cam.rect_to_screen(origin, n.rect).shrink(self.padding(kind));
-        let size = self.font_size(kind);
-        let align = if matches!(kind, Kind::Rect | Kind::Ellipse) { egui::Align2::CENTER_TOP } else { egui::Align2::LEFT_TOP };
-        let node = self.board.node_mut(id).expect("vérifié ci-dessus");
-        let edit = TextEdit::multiline(&mut node.text)
-            .frame(egui::Frame::NONE)
-            .margin(egui::Margin::ZERO)
-            .background_color(Color32::TRANSPARENT)
-            .font(FontId::proportional(size))
-            .text_color(color)
-            .align(align)
-            .desired_width(inner.width())
-            .desired_rows(1)
-            .lock_focus(true);
-        let r = ui.put(inner, edit);
+        let z = self.cam.zoom;
+        let eid = edit_id(id);
+        let has_focus = ui.memory(|m| m.has_focus(eid));
+        if has_focus && !self.focus_editor {
+            self.list_keys(ui.ctx(), eid, id);
+        }
+        let Some(n) = self.board.node(id).cloned().or(Some(n)) else { return };
+        let sr = self.cam.rect_to_screen(origin, n.rect);
+        let inner = text::inner(&n, sr, z);
+        // Même mise en page que l'affichage : rien ne bouge en entrant en édition.
+        let g = ui.painter().layout_job(text::job(&n, &n.text, z, inner.width()));
+        let pos = text::galley_pos(&n, inner, g.size());
+        let rect = Rect::from_min_size(pos2(inner.min.x, pos.y), vec2(inner.width(), g.size().y.max(1.0)));
+        let align = match n.align() {
+            TextAlign::Left => egui::Align2::LEFT_TOP,
+            TextAlign::Center => egui::Align2::CENTER_TOP,
+            TextAlign::Right => egui::Align2::RIGHT_TOP,
+        };
+        let style_node = n.clone();
+        let mut layouter = move |ui: &Ui, buf: &dyn egui::TextBuffer, wrap: f32| -> Arc<egui::Galley> {
+            ui.fonts_mut(|f| f.layout_job(text::job(&style_node, buf.as_str(), z, wrap)))
+        };
+        let Some(node) = self.board.node_mut(id) else { return };
+        let out = ui
+            .scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+                TextEdit::multiline(&mut node.text)
+                    .id(eid)
+                    .frame(egui::Frame::NONE)
+                    .margin(egui::Margin::ZERO)
+                    .background_color(Color32::TRANSPARENT)
+                    .layouter(&mut layouter)
+                    .align(align)
+                    .desired_width(rect.width())
+                    .desired_rows(1)
+                    .lock_focus(true)
+                    .show(ui)
+            })
+            .inner;
+        let r = &out.response;
         if self.focus_editor {
             r.request_focus();
             self.focus_editor = false;
         } else if r.lost_focus() {
-            self.stop_editing();
+            let escape = ui.input(|i| i.key_pressed(Key::Escape));
+            if !escape && ui.ctx().is_pointer_over_egui() {
+                // Clic sur la barre de mise en forme ou un menu : on reste en édition.
+                r.request_focus();
+            } else {
+                self.stop_editing();
+                return;
+            }
         }
         if r.changed() {
             self.changed();
+            // « - » ou « * » en début de ligne deviennent une puce.
+            if let Some(c) = out.cursor_range.map(|c| c.primary.index.0)
+                && let Some(node) = self.board.node_mut(id)
+                && let Some((t, c2)) = lists::autoformat(&node.text, c)
+            {
+                node.text = t;
+                set_cursor(ui.ctx(), eid, c2, c2);
+            }
+        }
+        // Un bloc de texte grandit pendant la frappe.
+        if n.kind == Kind::Text
+            && let Some(node) = self.board.node_mut(id)
+        {
+            let needed = out.galley.size().y / z + 2.0 * node.padding();
+            if needed > node.rect.height() + 0.5 {
+                node.rect.max.y = node.rect.min.y + needed;
+            }
+        }
+    }
+
+    /// Entrée et Tab dans l'éditeur : listes et indentation automatiques.
+    fn list_keys(&mut self, ctx: &egui::Context, eid: egui::Id, node: Id) {
+        let (enter, tab, untab) = ctx.input_mut(|i| {
+            (i.consume_key(Modifiers::NONE, Key::Enter), i.consume_key(Modifiers::NONE, Key::Tab), i.consume_key(Modifiers::SHIFT, Key::Tab))
+        });
+        if !(enter || tab || untab) {
+            return;
+        }
+        let sel = selection_of(ctx, eid);
+        let Some(n) = self.board.node_mut(node) else { return };
+        let (text, (a, b)) = if enter {
+            let (t, c) = lists::enter(&n.text, sel);
+            (t, (c, c))
+        } else {
+            lists::tab(&n.text, sel, untab)
+        };
+        n.text = text;
+        set_cursor(ctx, eid, a, b);
+        self.changed();
+    }
+
+    // ------------------------------------------------------------ Mise en forme
+
+    /// Formes visées par la barre de mise en forme.
+    fn format_targets(&self) -> Vec<Id> {
+        if let Some(e) = self.editing {
+            return vec![e];
+        }
+        self.selection.iter().copied().filter(|id| self.board.node(*id).is_some_and(|n| n.kind.has_text())).collect()
+    }
+
+    fn apply_style(&mut self, targets: &[Id], op: StyleOp) {
+        if targets.is_empty() {
+            return;
+        }
+        // En édition, la modification rejoint l'étape d'annulation de l'édition.
+        if self.editing.is_none() {
+            self.checkpoint();
+        } else {
+            self.changed();
+        }
+        for id in targets {
+            if let Some(n) = self.board.node_mut(*id) {
+                op.apply(&mut n.style);
+            }
+        }
+    }
+
+    fn toggle_list(&mut self, targets: &[Id], kind: ListKind) {
+        if let Some(id) = self.editing {
+            let eid = edit_id(id);
+            let sel = selection_of(&self.last_ctx, eid);
+            if let Some(n) = self.board.node_mut(id) {
+                let (t, (a, b)) = lists::toggle(&n.text, sel, kind);
+                n.text = t;
+                set_cursor(&self.last_ctx, eid, a, b);
+                self.changed();
+            }
+            return;
+        }
+        self.checkpoint();
+        let all = targets.iter().all(|id| self.board.node(*id).is_some_and(|n| lists::is_list(&n.text, (0, n.text.chars().count()), kind)));
+        for id in targets {
+            if let Some(n) = self.board.node_mut(*id) {
+                let len = n.text.chars().count();
+                if lists::is_list(&n.text, (0, len), kind) == all {
+                    n.text = lists::toggle(&n.text, (0, len), kind).0;
+                }
+            }
+        }
+    }
+
+    fn list_state(&self, targets: &[Id], kind: ListKind) -> bool {
+        if let Some(id) = self.editing {
+            let sel = selection_of(&self.last_ctx, edit_id(id));
+            return self.board.node(id).is_some_and(|n| lists::is_list(&n.text, sel, kind));
+        }
+        !targets.is_empty()
+            && targets.iter().all(|id| self.board.node(*id).is_some_and(|n| !n.text.is_empty() && lists::is_list(&n.text, (0, n.text.chars().count()), kind)))
+    }
+
+    /// Barre flottante au-dessus de la sélection : texte ou flèche.
+    fn format_bar(&mut self, ctx: &egui::Context, canvas: Rect) {
+        if self.tool != Tool::Select || !matches!(self.drag, Drag::None) || self.pending.is_some() || self.export_open {
+            return;
+        }
+        let targets = self.format_targets();
+        let edge = if targets.is_empty() && self.selection.is_empty() { self.selected_edge } else { None };
+        if targets.is_empty() && edge.is_none() {
+            return;
+        }
+        let mut bbox = Rect::NOTHING;
+        for id in &targets {
+            if let Some(n) = self.board.node(*id) {
+                bbox = bbox.union(self.cam.rect_to_screen(canvas.min, n.rect));
+            }
+        }
+        if let Some(e) = edge
+            && let Some(p) = self.routes.1.get(&e)
+        {
+            for q in p {
+                bbox.extend_with(self.cam.to_screen(canvas.min, *q));
+            }
+        }
+        if !bbox.is_finite() || !bbox.intersects(canvas) {
+            return;
+        }
+        // Assez loin pour laisser visibles les « + » et les poignées.
+        let gap = PLUS_OFFSET + PLUS_RADIUS + 10.0;
+        let above = bbox.min.y - gap - 46.0 > canvas.min.y;
+        let (pos, pivot) = if above {
+            (pos2(bbox.center().x, bbox.min.y - gap), egui::Align2::CENTER_BOTTOM)
+        } else {
+            (pos2(bbox.center().x, (bbox.max.y + gap).min(canvas.max.y - 60.0)), egui::Align2::CENTER_TOP)
+        };
+        egui::Area::new(egui::Id::unique("barre-format"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(pos)
+            .pivot(pivot)
+            .constrain_to(canvas.shrink(4.0))
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).inner_margin(egui::Margin::symmetric(8, 6)).show(ui, |ui| {
+                    ui.horizontal(|ui| match edge {
+                        Some(e) => self.edge_controls(ui, e),
+                        None => self.text_controls(ui, &targets),
+                    });
+                });
+            });
+    }
+
+    fn text_controls(&mut self, ui: &mut Ui, targets: &[Id]) {
+        let Some(first) = targets.first().and_then(|id| self.board.node(*id)).cloned() else { return };
+        let st = first.style.clone();
+        let size = first.font_size();
+        let mut op = None;
+
+        egui::ComboBox::from_id_salt("police")
+            .width(128.0)
+            .selected_text(egui::RichText::new(st.font.label()).family(st.font.family(false, false)))
+            .show_ui(ui, |ui| {
+                for f in FontChoice::ALL {
+                    if ui.selectable_label(f == st.font, egui::RichText::new(f.label()).family(f.family(false, false))).clicked() {
+                        op = Some(StyleOp::Font(f));
+                    }
+                }
+            });
+        let smaller = FONT_SIZES.iter().rev().find(|s| **s < size - 0.01).copied();
+        let bigger = FONT_SIZES.iter().find(|s| **s > size + 0.01).copied();
+        if ui.add_enabled(smaller.is_some(), egui::Button::new("−")).on_hover_text("Plus petit").clicked() {
+            op = smaller.map(StyleOp::Size);
+        }
+        egui::ComboBox::from_id_salt("taille").width(44.0).selected_text(format!("{size:.0}")).show_ui(ui, |ui| {
+            for s in FONT_SIZES {
+                if ui.selectable_label((s - size).abs() < 0.01, format!("{s:.0}")).clicked() {
+                    op = Some(StyleOp::Size(s));
+                }
+            }
+        });
+        if ui.add_enabled(bigger.is_some(), egui::Button::new("+")).on_hover_text("Plus grand").clicked() {
+            op = bigger.map(StyleOp::Size);
+        }
+        ui.separator();
+        let toggle = |ui: &mut Ui, on: bool, label: egui::RichText, tip: String| ui.selectable_label(on, label).on_hover_text(tip).clicked();
+        if toggle(ui, st.bold, egui::RichText::new("B").family(FontChoice::Inter.family(true, false)), format!("Gras ({CMD}+B)")) {
+            op = Some(StyleOp::Bold(!st.bold));
+        }
+        if toggle(ui, st.italic, egui::RichText::new("I").family(FontChoice::Inter.family(false, true)), format!("Italique ({CMD}+I)")) {
+            op = Some(StyleOp::Italic(!st.italic));
+        }
+        if toggle(ui, st.underline, egui::RichText::new("U").underline(), format!("Souligné ({CMD}+U)")) {
+            op = Some(StyleOp::Underline(!st.underline));
+        }
+        if toggle(ui, st.strike, egui::RichText::new("S").strikethrough(), "Barré".to_string()) {
+            op = Some(StyleOp::Strike(!st.strike));
+        }
+        ui.separator();
+        let align = first.align();
+        for (a, tip) in [(TextAlign::Left, "Aligner à gauche"), (TextAlign::Center, "Centrer"), (TextAlign::Right, "Aligner à droite")] {
+            if align_button(ui, a, align == a).on_hover_text(tip).clicked() {
+                op = Some(StyleOp::Align(a));
+            }
+        }
+        ui.separator();
+        let bullets = self.list_state(targets, ListKind::Bullet);
+        let numbers = self.list_state(targets, ListKind::Number);
+        let mut list = None;
+        if ui.selectable_label(bullets, "• Liste").on_hover_text("Liste à puces (taper « - » + espace marche aussi)").clicked() {
+            list = Some(ListKind::Bullet);
+        }
+        if ui.selectable_label(numbers, "1. Liste").on_hover_text("Liste numérotée").clicked() {
+            list = Some(ListKind::Number);
+        }
+        if let Some(op) = op {
+            self.apply_style(targets, op);
+        }
+        if let Some(kind) = list {
+            self.toggle_list(targets, kind);
+        }
+    }
+
+    fn edge_controls(&mut self, ui: &mut Ui, eid: Id) {
+        let Some(e) = self.board.edge(eid) else { return };
+        let (style, manual) = (e.style, !e.points.is_empty());
+        ui.label("Flèche");
+        for (st, label) in [(EdgeStyle::Elbow, "Coudée"), (EdgeStyle::Straight, "Droite")] {
+            if ui.selectable_label(style == st, label).clicked() && style != st {
+                self.checkpoint();
+                if let Some(e) = self.board.edge_mut(eid) {
+                    e.style = st;
+                }
+            }
+        }
+        if ui.add_enabled(manual, egui::Button::new("Route auto")).on_hover_text("Oublier les coudes posés à la main").clicked() {
+            self.checkpoint();
+            if let Some(e) = self.board.edge_mut(eid) {
+                e.points.clear();
+            }
+        }
+        ui.separator();
+        if ui.button("Étiquette").on_hover_text("Ou double-clic sur la flèche").clicked() {
+            self.start_label_edit(eid);
+        }
+    }
+
+    // ------------------------------------------------------------ Export
+
+    fn export_dialog(&mut self, ctx: &egui::Context) {
+        if !self.export_open {
+            return;
+        }
+        let n_sel = self.selection.len();
+        if n_sel == 0 {
+            self.export_opts.only_selection = false;
+        }
+        let mut go = false;
+        let mut close = false;
+        let o = &mut self.export_opts;
+        egui::Modal::new(egui::Id::unique("export-pdf")).show(ctx, |ui| {
+            ui.set_width(380.0);
+            ui.heading("Exporter en PDF");
+            ui.add_space(8.0);
+            ui.strong("Format");
+            ui.horizontal(|ui| {
+                ui.radio_value(&mut o.paper, Paper::Fit, "Ajusté au contenu");
+                ui.radio_value(&mut o.paper, Paper::A4, "A4");
+                ui.radio_value(&mut o.paper, Paper::A3, "A3");
+            });
+            ui.add_space(4.0);
+            ui.add_enabled_ui(o.paper != Paper::Fit, |ui| {
+                ui.strong("Orientation");
+                ui.horizontal(|ui| {
+                    ui.radio_value(&mut o.orientation, Orientation::Auto, "Automatique");
+                    ui.radio_value(&mut o.orientation, Orientation::Portrait, "Portrait");
+                    ui.radio_value(&mut o.orientation, Orientation::Landscape, "Paysage");
+                });
+            });
+            ui.add_space(4.0);
+            ui.strong("Contenu");
+            ui.radio_value(&mut o.only_selection, false, "Tout le tableau");
+            ui.add_enabled_ui(n_sel > 0, |ui| {
+                ui.radio_value(&mut o.only_selection, true, format!("Sélection seulement ({n_sel} élément(s) et leurs flèches)"));
+            });
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if ui.button("Exporter…").clicked() {
+                    go = true;
+                }
+                if ui.button("Annuler").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                    close = true;
+                }
+            });
+        });
+        if go {
+            self.export_open = false;
+            self.export_pdf(ctx);
+        } else if close {
+            self.export_open = false;
+        }
+    }
+
+    fn export_pdf(&mut self, ctx: &egui::Context) {
+        let layout = |job: LayoutJob| ctx.fonts_mut(|f| f.layout_job(job));
+        let pdf = match export::to_pdf(&self.board, &self.selection, self.export_opts, &layout) {
+            Ok(p) => p,
+            Err(e) => {
+                self.status = e;
+                return;
+            }
+        };
+        let name = format!("{}.pdf", self.file_name().trim_end_matches(".board"));
+        let dir = self.path.as_ref().and_then(|p| p.parent()).map(|p| p.to_path_buf());
+        if let Some(path) = files::pick_save_pdf(&name, dir.as_deref()) {
+            self.status = match files::write_bytes_atomic(&path, &pdf) {
+                Ok(()) => format!("PDF exporté : {}", file_label(&path)),
+                Err(e) => format!("Échec de l'export : {e}"),
+            };
         }
     }
 
@@ -1771,6 +2277,45 @@ impl TableauApp {
     fn drag_idle(&self) -> bool {
         matches!(self.drag, Drag::None)
     }
+}
+
+fn file_label(p: &std::path::Path) -> String {
+    p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.display().to_string())
+}
+
+/// Sélection courante d'un éditeur de texte, en indices de caractères.
+fn selection_of(ctx: &egui::Context, eid: egui::Id) -> (usize, usize) {
+    TextEdit::load_state(ctx, eid)
+        .and_then(|s| s.cursor.char_range())
+        .map(|r| (r.secondary.index.0, r.primary.index.0))
+        .unwrap_or((0, 0))
+}
+
+fn set_cursor(ctx: &egui::Context, eid: egui::Id, a: usize, b: usize) {
+    let mut state = TextEdit::load_state(ctx, eid).unwrap_or_default();
+    state.cursor.set_char_range(Some(CCursorRange::two(CCursor::new(a), CCursor::new(b))));
+    TextEdit::store_state(ctx, eid, state);
+}
+
+/// Bouton d'alignement : trois lignes dessinées.
+fn align_button(ui: &mut Ui, align: TextAlign, selected: bool) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(24.0, 22.0), Sense::click());
+    let v = ui.style().interact_selectable(&resp, selected);
+    if selected || resp.hovered() {
+        ui.painter().rect_filled(rect, CornerRadius::same(4), v.weak_bg_fill);
+    }
+    let inner = rect.shrink2(vec2(5.0, 6.0));
+    for (i, w) in [1.0, 0.6, 0.85].iter().enumerate() {
+        let y = inner.min.y + i as f32 * inner.height() / 2.0;
+        let len = inner.width() * w;
+        let x0 = match align {
+            TextAlign::Left => inner.min.x,
+            TextAlign::Center => inner.center().x - len / 2.0,
+            TextAlign::Right => inner.max.x - len,
+        };
+        ui.painter().line_segment([pos2(x0, y), pos2(x0 + len, y)], Stroke::new(1.6, v.fg_stroke.color));
+    }
+    resp
 }
 
 /// Adoucit les coudes d'une ligne brisée (arcs de rayon `radius`).
@@ -1845,7 +2390,13 @@ impl eframe::App for TableauApp {
             ui.add_space(2.0);
         });
         egui::Panel::bottom("etat").show(ui, |ui| self.status_bar(ui));
-        egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| self.canvas(ui));
+        self.last_ctx = ctx.clone();
+        let canvas = egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
+            self.canvas(ui);
+            ui.max_rect()
+        });
+        self.format_bar(&ctx, canvas.inner);
+        self.export_dialog(&ctx);
         self.confirm_dialog(&ctx);
         self.update_title(&ctx);
         self.autosave(&ctx);
