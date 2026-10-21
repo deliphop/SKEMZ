@@ -41,6 +41,8 @@ Pour lancer sans créer l'app : `cargo run --release`.
 | Embranchement | Outil flèche (ou **Option**+glisser) en partant d'une flèche existante. La branche garde la couleur de sa mère ; un point marque la jonction |
 | Étiquette de flèche | Double-clic sur la flèche (ou **Entrée** quand elle est sélectionnée). **Entrée** ou **Échap** pour terminer |
 | Sélection multiple | **Maj**+clic, ou glisser dans le vide (lasso) |
+| Repères | En déplaçant un bloc, il se cale sur les bords et centres des autres (lignes roses) et sur des **écarts égaux** (écart affiché en rose) : entre deux blocs, ou pour prolonger une série régulière. Le redimensionnement se cale aussi. **Cmd** maintenu : déplacement libre |
+| Aligner / répartir | Avec 2 blocs ou plus sélectionnés, la barre propose : aligner à gauche, au centre, à droite, en haut, au milieu, en bas. Avec 3 ou plus : **répartir** horizontalement ou verticalement (écarts égaux, les blocs des extrémités ne bougent pas) |
 | Redimensionner | Poignée en bas à droite de l'élément sélectionné |
 | Couleur | Pastilles de la barre : s'appliquent à la sélection et aux prochains éléments |
 | Déplacer la vue | Défilement deux doigts, **Espace**+glisser, ou clic droit/milieu+glisser |
@@ -69,14 +71,16 @@ grep -rnE "TcpStream|UdpSocket|std::net" src/ || echo "aucun usage réseau"
 
 Pour une preuve à l'exécution : lance l'app, puis dans un Terminal `lsof -i -a -c tableau` ne doit rien afficher.
 
-## Limites connues (version 0.4)
+## Limites connues (version 0.5)
 
 - Un seul utilisateur, pas de collaboration.
 - La mise en forme s'applique au bloc entier : pas de gras sur un seul mot.
 - Une ligne de liste trop longue revient à la marge gauche (pas de retrait suspendu).
 - Coller une image depuis le presse-papiers n'est pas pris en charge : passer par l'import ou le glisser-déposer.
 - Pas d'export PNG ni SVG, seulement PDF.
-- Pas de magnétisme (alignement automatique) ni de groupes.
+- Pas de groupes, ni de grille magnétique.
+- Les repères ne prennent en compte que les blocs à portée de vue, et pas les flèches.
+- Une image redimensionnée en gardant ses proportions ne se cale pas sur les repères.
 - Routage automatique : chaque flèche essaie plusieurs tracés (L, Z, U et couloirs parallèles) et garde le meilleur, en évitant les formes et les autres flèches. Des flèches qui partent du même point partagent un tronc ; accrochées à des points différents, elles gardent chacune leur couloir. Ce n'est pas un contournement complet : dans un tableau très dense, une flèche peut traverser une forme. Il reste alors l'ajustement à la main.
 - Sur une ellipse, un bout fixé se place toujours au milieu d'un côté.
 - L'étiquette d'une flèche est toujours au milieu de son tracé.
@@ -95,6 +99,7 @@ Pour une preuve à l'exécution : lance l'app, puis dans un Terminal `lsof -i -a
 - `src/fonts.rs` : polices embarquées.
 - `src/images.rs` : import et affichage des images.
 - `src/export.rs` : export PDF (via SVG et svg2pdf).
+- `src/layout.rs` : alignement, répartition et repères, testés.
 
 ## Polices
 

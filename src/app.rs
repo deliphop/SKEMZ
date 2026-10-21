@@ -5,6 +5,7 @@ use crate::export::{self, CORNER, Orientation, Paper};
 use crate::files;
 use crate::fonts::FontChoice;
 use crate::images;
+use crate::layout::{self, AlignOp, Axis, Guide};
 use crate::lists::{self, ListKind};
 use crate::route::{self, Side, Who};
 use crate::text::{self, TEXT_DARK, c32, darker, is_dark};
@@ -42,6 +43,10 @@ const PLUS_RADIUS: f32 = 10.0;
 const SPAWN_GAP: f32 = 100.0;
 /// Distance (pixels écran) sous laquelle une extrémité se fixe sur un bord.
 const PIN_SNAP: f32 = 16.0;
+/// Distance de capture des repères, en pixels écran.
+const SNAP_PX: f32 = 6.0;
+/// Couleur des repères d'alignement.
+const GUIDE: Color32 = Color32::from_rgb(242, 48, 138);
 /// Plus grand côté d'une image à l'import, en unités du tableau.
 const IMAGE_MAX: f32 = 400.0;
 
@@ -179,6 +184,8 @@ pub struct TableauApp {
     export_open: bool,
     files_hovered: bool,
     last_ctx: egui::Context,
+    /// Repères affichés pendant un déplacement ou un redimensionnement.
+    guides: Vec<Guide>,
 }
 
 impl TableauApp {
@@ -221,6 +228,7 @@ impl TableauApp {
             export_open: false,
             files_hovered: false,
             last_ctx: cc.egui_ctx.clone(),
+            guides: Vec::new(),
         };
         match open {
             Some(p) => app.open_path(p),
@@ -1109,8 +1117,21 @@ impl TableauApp {
             Drag::None => {}
             Drag::Pan => self.cam.offset += screen_delta,
             Drag::Move { start, origins, .. } => {
-                let d = w - *start;
-                for (id, r) in origins.clone() {
+                let mut d = w - *start;
+                let origins = origins.clone();
+                // Repères : le groupe déplacé se cale sur les autres blocs
+                // (Cmd maintenu : déplacement libre).
+                self.guides.clear();
+                if !self.mods.command {
+                    let moving = origins.iter().map(|(_, r)| r.translate(d)).reduce(Rect::union);
+                    if let Some(m) = moving {
+                        let ids: Vec<Id> = origins.iter().map(|(id, _)| *id).collect();
+                        let snap = layout::snap_move(m, &self.others(&ids, m), SNAP_PX / self.cam.zoom);
+                        d += snap.offset;
+                        self.guides = snap.guides;
+                    }
+                }
+                for (id, r) in origins {
                     if let Some(n) = self.board.node_mut(id) {
                         n.rect = r.translate(d);
                     }
@@ -1125,6 +1146,14 @@ impl TableauApp {
                     let k = (size.x / orig.width().max(1.0)).max(size.y / orig.height().max(1.0));
                     let k = k.max(24.0 / orig.width().min(orig.height()).max(1.0));
                     max = orig.min + orig.size() * k;
+                    self.guides.clear();
+                } else if !self.mods.command {
+                    let r = Rect::from_min_max(orig.min, max);
+                    let snap = layout::snap_resize(r, &self.others(&[id], r), SNAP_PX / self.cam.zoom);
+                    max = (max + snap.offset).max(orig.min + vec2(24.0, 24.0));
+                    self.guides = snap.guides;
+                } else {
+                    self.guides.clear();
                 }
                 if let Some(n) = self.board.node_mut(id) {
                     n.rect = Rect::from_min_max(orig.min, max);
@@ -1162,6 +1191,7 @@ impl TableauApp {
     }
 
     fn end_drag(&mut self) {
+        self.guides.clear();
         match std::mem::replace(&mut self.drag, Drag::None) {
             Drag::EdgeEnd { before, .. } | Drag::Segment { before, .. } => {
                 if !before.same_content(&self.board) {
@@ -1480,6 +1510,7 @@ impl TableauApp {
     }
 
     fn draw_overlays(&self, painter: &egui::Painter, origin: Pos2, pointer: Option<Pos2>) {
+        self.draw_guides(painter, origin);
         let sel_stroke = Stroke::new(2.0, ACCENT);
         for id in &self.selection {
             if let Some(n) = self.board.node(*id) {
@@ -2032,6 +2063,102 @@ impl TableauApp {
             && targets.iter().all(|id| self.board.node(*id).is_some_and(|n| !n.text.is_empty() && lists::is_list(&n.text, (0, n.text.chars().count()), kind)))
     }
 
+    // ------------------------------------------------------------ Alignement
+
+    /// Blocs qui servent de repères : tous sauf ceux qu'on déplace, et
+    /// seulement ceux à portée de vue (inutile de s'aligner sur un bloc à
+    /// l'autre bout du tableau).
+    fn others(&self, moving: &[Id], m: Rect) -> Vec<Rect> {
+        let reach = (self.canvas_size.x.max(self.canvas_size.y) / self.cam.zoom).max(m.width().max(m.height()) * 2.0);
+        let zone = m.expand(reach);
+        self.board.nodes.iter().filter(|n| !moving.contains(&n.id) && n.rect.intersects(zone)).map(|n| n.rect).collect()
+    }
+
+    fn draw_guides(&self, painter: &egui::Painter, origin: Pos2) {
+        let stroke = Stroke::new(1.0, GUIDE);
+        for g in &self.guides {
+            let (a, b) = layout::guide_points(g);
+            let (a, b) = (self.cam.to_screen(origin, a), self.cam.to_screen(origin, b));
+            match g {
+                Guide::Line { .. } => {
+                    painter.line_segment([a, b], stroke);
+                    for p in [a, b] {
+                        painter.line_segment([p - vec2(3.0, 3.0), p + vec2(3.0, 3.0)], stroke);
+                        painter.line_segment([p - vec2(3.0, -3.0), p + vec2(3.0, -3.0)], stroke);
+                    }
+                }
+                Guide::Gap { axis, a: lo, b: hi, .. } => {
+                    painter.line_segment([a, b], stroke);
+                    let tick = if *axis == Axis::X { vec2(0.0, 5.0) } else { vec2(5.0, 0.0) };
+                    for p in [a, b] {
+                        painter.line_segment([p - tick, p + tick], stroke);
+                    }
+                    // Valeur de l'écart, en unités du tableau.
+                    let label = format!("{:.0}", (hi - lo).abs());
+                    let g = painter.layout_no_wrap(label, FontId::proportional(11.0), Color32::WHITE);
+                    let mid = a + (b - a) / 2.0;
+                    let r = Rect::from_center_size(mid, g.size() + vec2(8.0, 2.0));
+                    painter.rect_filled(r, CornerRadius::same(3), GUIDE);
+                    painter.galley(r.center() - g.size() / 2.0, g, Color32::WHITE);
+                }
+            }
+        }
+    }
+
+    fn selected_rects(&self) -> Vec<(Id, Rect)> {
+        self.selection.iter().filter_map(|id| self.board.node(*id).map(|n| (*id, n.rect))).collect()
+    }
+
+    fn apply_rects(&mut self, moved: Vec<(Id, Rect)>) {
+        if moved.iter().all(|(id, r)| self.board.node(*id).is_some_and(|n| n.rect == *r)) {
+            return;
+        }
+        self.checkpoint();
+        for (id, r) in moved {
+            if let Some(n) = self.board.node_mut(id) {
+                n.rect = r;
+            }
+        }
+    }
+
+    fn align_selection(&mut self, op: AlignOp) {
+        let rects = self.selected_rects();
+        if rects.len() >= 2 {
+            self.apply_rects(layout::align(&rects, op));
+        }
+    }
+
+    fn distribute_selection(&mut self, axis: Axis) {
+        let rects = self.selected_rects();
+        if rects.len() >= 3 {
+            self.apply_rects(layout::distribute(&rects, axis));
+        }
+    }
+
+    fn arrange_controls(&mut self, ui: &mut Ui) {
+        let n = self.selection.len();
+        for (op, tip) in [
+            (AlignOp::Left, "Aligner à gauche"),
+            (AlignOp::CenterX, "Centrer horizontalement"),
+            (AlignOp::Right, "Aligner à droite"),
+            (AlignOp::Top, "Aligner en haut"),
+            (AlignOp::CenterY, "Centrer verticalement"),
+            (AlignOp::Bottom, "Aligner en bas"),
+        ] {
+            if arrange_button(ui, Arrange::Align(op), true).on_hover_text(tip).clicked() {
+                self.align_selection(op);
+            }
+        }
+        ui.separator();
+        for (axis, tip) in [(Axis::X, "Répartir horizontalement (écarts égaux)"), (Axis::Y, "Répartir verticalement (écarts égaux)")] {
+            let r = arrange_button(ui, Arrange::Distribute(axis), n >= 3);
+            let r = if n >= 3 { r.on_hover_text(tip) } else { r.on_disabled_hover_text("Il faut au moins 3 blocs") };
+            if r.clicked() {
+                self.distribute_selection(axis);
+            }
+        }
+    }
+
     /// Barre flottante au-dessus de la sélection : texte ou flèche.
     fn format_bar(&mut self, ctx: &egui::Context, canvas: Rect) {
         if self.tool != Tool::Select || !matches!(self.drag, Drag::None) || self.pending.is_some() || self.export_open {
@@ -2039,11 +2166,14 @@ impl TableauApp {
         }
         let targets = self.format_targets();
         let edge = if targets.is_empty() && self.selection.is_empty() { self.selected_edge } else { None };
-        if targets.is_empty() && edge.is_none() {
+        // Plusieurs blocs sélectionnés (hors édition) : boutons d'alignement.
+        let multi = self.editing.is_none() && self.selection.len() >= 2;
+        if targets.is_empty() && edge.is_none() && !multi {
             return;
         }
+        let framed: Vec<Id> = if multi { self.selection.clone() } else { targets.clone() };
         let mut bbox = Rect::NOTHING;
-        for id in &targets {
+        for id in &framed {
             if let Some(n) = self.board.node(*id) {
                 bbox = bbox.union(self.cam.rect_to_screen(canvas.min, n.rect));
             }
@@ -2073,9 +2203,20 @@ impl TableauApp {
             .constrain_to(canvas.shrink(4.0))
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style()).inner_margin(egui::Margin::symmetric(8, 6)).show(ui, |ui| {
-                    ui.horizontal(|ui| match edge {
-                        Some(e) => self.edge_controls(ui, e),
-                        None => self.text_controls(ui, &targets),
+                    ui.horizontal(|ui| {
+                        if let Some(e) = edge {
+                            self.edge_controls(ui, e);
+                            return;
+                        }
+                        if multi {
+                            self.arrange_controls(ui);
+                        }
+                        if !targets.is_empty() {
+                            if multi {
+                                ui.separator();
+                            }
+                            self.text_controls(ui, &targets);
+                        }
                     });
                 });
             });
@@ -2295,6 +2436,79 @@ fn set_cursor(ctx: &egui::Context, eid: egui::Id, a: usize, b: usize) {
     let mut state = TextEdit::load_state(ctx, eid).unwrap_or_default();
     state.cursor.set_char_range(Some(CCursorRange::two(CCursor::new(a), CCursor::new(b))));
     TextEdit::store_state(ctx, eid, state);
+}
+
+#[derive(Clone, Copy)]
+enum Arrange {
+    Align(AlignOp),
+    Distribute(Axis),
+}
+
+/// Bouton d'alignement ou de répartition des blocs : petite icône dessinée
+/// (deux rectangles et une ligne de référence).
+fn arrange_button(ui: &mut Ui, what: Arrange, enabled: bool) -> egui::Response {
+    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let (rect, resp) = ui.allocate_exact_size(vec2(24.0, 22.0), sense);
+    let v = ui.style().interact(&resp);
+    if enabled && resp.hovered() {
+        ui.painter().rect_filled(rect, CornerRadius::same(4), v.weak_bg_fill);
+    }
+    let ink = if enabled { v.fg_stroke.color } else { ui.visuals().weak_text_color() };
+    let p = ui.painter();
+    let c = rect.center();
+    let fill = |r: Rect| p.rect_filled(r, CornerRadius::same(1), ink);
+    match what {
+        Arrange::Align(op) => {
+            let (long, short) = (13.0, 7.0);
+            match op {
+                AlignOp::Left | AlignOp::CenterX | AlignOp::Right => {
+                    let x_line = match op {
+                        AlignOp::Left => c.x - 7.0,
+                        AlignOp::CenterX => c.x,
+                        _ => c.x + 7.0,
+                    };
+                    p.line_segment([pos2(x_line, c.y - 8.0), pos2(x_line, c.y + 8.0)], Stroke::new(1.2, ink));
+                    for (y, w) in [(c.y - 4.0, long), (c.y + 3.5, short)] {
+                        let x0 = match op {
+                            AlignOp::Left => x_line + 1.5,
+                            AlignOp::CenterX => x_line - w / 2.0,
+                            _ => x_line - 1.5 - w,
+                        };
+                        fill(Rect::from_min_size(pos2(x0, y - 2.0), vec2(w, 4.0)));
+                    }
+                }
+                AlignOp::Top | AlignOp::CenterY | AlignOp::Bottom => {
+                    let y_line = match op {
+                        AlignOp::Top => c.y - 7.0,
+                        AlignOp::CenterY => c.y,
+                        _ => c.y + 7.0,
+                    };
+                    p.line_segment([pos2(c.x - 8.0, y_line), pos2(c.x + 8.0, y_line)], Stroke::new(1.2, ink));
+                    for (x, h) in [(c.x - 4.0, long), (c.x + 3.5, short)] {
+                        let y0 = match op {
+                            AlignOp::Top => y_line + 1.5,
+                            AlignOp::CenterY => y_line - h / 2.0,
+                            _ => y_line - 1.5 - h,
+                        };
+                        fill(Rect::from_min_size(pos2(x - 2.0, y0), vec2(4.0, h)));
+                    }
+                }
+            }
+        }
+        Arrange::Distribute(Axis::X) => {
+            for x in [c.x - 8.0, c.x - 1.5, c.x + 5.0] {
+                fill(Rect::from_min_size(pos2(x, c.y - 5.0), vec2(3.0, 10.0)));
+            }
+            p.line_segment([pos2(c.x - 9.0, c.y + 8.0), pos2(c.x + 9.0, c.y + 8.0)], Stroke::new(1.0, ink));
+        }
+        Arrange::Distribute(Axis::Y) => {
+            for y in [c.y - 8.0, c.y - 1.5, c.y + 5.0] {
+                fill(Rect::from_min_size(pos2(c.x - 5.0, y), vec2(10.0, 3.0)));
+            }
+            p.line_segment([pos2(c.x + 8.0, c.y - 9.0), pos2(c.x + 8.0, c.y + 9.0)], Stroke::new(1.0, ink));
+        }
+    }
+    resp
 }
 
 /// Bouton d'alignement : trois lignes dessinées.

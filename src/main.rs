@@ -9,6 +9,7 @@ mod export;
 mod files;
 mod fonts;
 mod images;
+mod layout;
 mod lists;
 mod route;
 mod text;
