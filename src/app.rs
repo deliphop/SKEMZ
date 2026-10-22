@@ -1545,11 +1545,11 @@ impl TableauApp {
                     painter.rect_stroke(r, CornerRadius::same(6), Stroke::new(2.0, ACCENT.gamma_multiply(0.6)), StrokeKind::Outside);
                 } else if *spawn
                     && let End::Node(src) = from
-                    && let Some(n) = self.board.node(*src)
+                    && let Some((kind, size, ..)) = self.board.next_shape(*src, self.shape_color())
                 {
                     // Aperçu de l'élément qui sera créé au lâcher.
-                    let ghost = self.cam.rect_to_screen(origin, Rect::from_center_size(*cur, n.rect.size()));
-                    draw_ghost(painter, ghost, n.kind);
+                    let ghost = self.cam.rect_to_screen(origin, Rect::from_center_size(*cur, size));
+                    draw_ghost(painter, ghost, kind);
                 }
                 let who = Who::of(None, *from, to);
                 if let Some(path) = route::route_edge(&self.board, *from, to, EdgeStyle::Elbow, &[], who, &self.routes.1, &self.occupied()) {
@@ -1600,7 +1600,7 @@ impl TableauApp {
             return;
         }
         let w = self.cam.to_world(origin, sp);
-        let accepts = |b: &Board, id: Id| b.node(id).is_some_and(|n| !matches!(n.kind, Kind::Text | Kind::Image));
+        let accepts = |b: &Board, id: Id| b.node(id).is_some_and(|n| n.kind != Kind::Text);
         if let Some(id) = self.board.node_at(w).filter(|id| accepts(&self.board, *id)) {
             self.hover = Some(id);
             return;
@@ -1634,7 +1634,7 @@ impl TableauApp {
     fn create_next(&mut self, id: Id, side: Side) {
         self.stop_editing();
         let before = self.board.clone();
-        if let Some((new, _)) = self.board.spawn_next(id, side, SPAWN_GAP, DEFAULT_TEXT_COLOR) {
+        if let Some((new, _)) = self.board.spawn_next(id, side, SPAWN_GAP, DEFAULT_TEXT_COLOR, self.shape_color()) {
             self.selection = vec![new];
             self.selected_edge = None;
             self.hover = None;
@@ -1670,8 +1670,11 @@ impl TableauApp {
                 self.selected_edge = Some(id);
             }
             End::Point(_) => {
-                let Some((kind, color, size)) = self.board.node(src).map(|n| (n.kind, n.color, n.rect.size())) else { return };
+                let Some((kind, size, color, style)) = self.board.next_shape(src, self.shape_color()) else { return };
                 let new = self.board.add_node(kind, Rect::from_center_size(cur, size), color);
+                if let Some(n) = self.board.node_mut(new) {
+                    n.style = style;
+                }
                 self.board.add_edge(from, End::Node(new), DEFAULT_TEXT_COLOR, EdgeStyle::Elbow);
                 self.selection = vec![new];
                 self.selected_edge = None;
@@ -1697,6 +1700,12 @@ impl TableauApp {
     }
 
     /// Segments des flèches existantes, pour que les aperçus les évitent.
+    /// Couleur d'un rectangle créé depuis une image : la couleur choisie
+    /// dans la barre, sauf le noir (texte illisible sur fond sombre).
+    fn shape_color(&self) -> [u8; 4] {
+        if is_dark(self.color) { PALETTE[0].1 } else { self.color }
+    }
+
     fn occupied(&self) -> Vec<route::Occ> {
         route::occupancy(&self.routes.1, &self.board)
     }
@@ -1704,9 +1713,11 @@ impl TableauApp {
     fn draw_pluses(&self, painter: &egui::Painter, origin: Pos2, pointer: Option<Pos2>) {
         for (id, side, c) in self.plus_targets(origin) {
             let hot = pointer.is_some_and(|p| (p - c).length() <= PLUS_RADIUS + 4.0);
-            if hot && let Some(slot) = self.board.next_slot(id, side, SPAWN_GAP) {
+            if hot
+                && let Some((kind, size, ..)) = self.board.next_shape(id, self.shape_color())
+                && let Some(slot) = self.board.next_slot(id, side, SPAWN_GAP, size)
+            {
                 // Aperçu : l'élément et la flèche qui seraient créés.
-                let kind = self.board.node(id).map_or(Kind::Rect, |n| n.kind);
                 let ghost = self.cam.rect_to_screen(origin, slot);
                 draw_ghost(painter, ghost, kind);
                 let mut tmp = self.board.clone();

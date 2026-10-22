@@ -325,11 +325,12 @@ impl Board {
     /// Emplacement libre pour un nouvel élément de même taille, du côté `side`
     /// de l'élément `id`, à `gap` de distance. Décale perpendiculairement
     /// tant que la place est prise.
-    pub fn next_slot(&self, id: Id, side: Side, gap: f32) -> Option<Rect> {
+    pub fn next_slot(&self, id: Id, side: Side, gap: f32, size: Vec2) -> Option<Rect> {
         let src = self.node(id)?.rect;
-        let size = src.size();
         let n = side.normal();
-        let base = src.translate(vec2(n.x * (size.x + gap), n.y * (size.y + gap)));
+        // Centré sur l'axe de la forme de départ, à `gap` de son bord.
+        let along = vec2(n.x * ((src.width() + size.x) / 2.0 + gap), n.y * ((src.height() + size.y) / 2.0 + gap));
+        let base = Rect::from_center_size(src.center() + along, size);
         let perp = vec2(n.y.abs(), n.x.abs());
         let step = perp * ((perp.x * size.x + perp.y * size.y) + gap * 0.5);
         let free = |r: Rect| !self.nodes.iter().any(|o| o.rect.expand(gap * 0.25).intersects(r));
@@ -343,11 +344,22 @@ impl Board {
             .or(Some(base))
     }
 
-    /// Crée l'élément suivant (même type et couleur) relié par une flèche.
+    /// Forme créée par un « + » depuis `id` : même type, taille, couleur et
+    /// style. Depuis une image (un logo, un appareil), un rectangle standard
+    /// de couleur `shape_color` : recopier l'image serait rarement utile.
+    pub fn next_shape(&self, id: Id, shape_color: [u8; 4]) -> Option<(Kind, Vec2, [u8; 4], TextStyle)> {
+        let n = self.node(id)?;
+        Some(match n.kind {
+            Kind::Image => (Kind::Rect, Kind::Rect.default_size(), shape_color, TextStyle::default()),
+            k => (k, n.rect.size(), n.color, n.style.clone()),
+        })
+    }
+
+    /// Crée l'élément suivant relié par une flèche (voir `next_shape`).
     /// Renvoie (nouvel élément, nouvelle flèche).
-    pub fn spawn_next(&mut self, id: Id, side: Side, gap: f32, edge_color: [u8; 4]) -> Option<(Id, Id)> {
-        let rect = self.next_slot(id, side, gap)?;
-        let (kind, color, style) = self.node(id).map(|n| (n.kind, n.color, n.style.clone()))?;
+    pub fn spawn_next(&mut self, id: Id, side: Side, gap: f32, edge_color: [u8; 4], shape_color: [u8; 4]) -> Option<(Id, Id)> {
+        let (kind, size, color, style) = self.next_shape(id, shape_color)?;
+        let rect = self.next_slot(id, side, gap, size)?;
         let new = self.add_node(kind, rect, color);
         // La forme suivante garde la mise en forme du texte.
         self.node_mut(new).expect("vient d'être créée").style = style;
@@ -823,7 +835,7 @@ mod tests {
         let a = b.add_node(Kind::Sticky, r(0., 0., 100., 100.), Y);
         // La place naturelle à droite est déjà prise.
         b.add_node(Kind::Rect, r(200., 0., 100., 100.), Y);
-        let (n, e) = b.spawn_next(a, Side::Right, 100., Y).unwrap();
+        let (n, e) = b.spawn_next(a, Side::Right, 100., Y, Y).unwrap();
         let new = b.node(n).unwrap().clone();
         assert_eq!(new.kind, Kind::Sticky);
         assert_eq!(new.rect.size(), vec2(100., 100.));
@@ -834,8 +846,26 @@ mod tests {
         let edge = b.edges.iter().find(|x| x.id == e).unwrap();
         assert_eq!((edge.from, edge.to), (End::Node(a), End::Node(n)));
 
-        let (up, _) = b.spawn_next(a, Side::Top, 100., Y).unwrap();
+        let (up, _) = b.spawn_next(a, Side::Top, 100., Y, Y).unwrap();
         assert!(b.node(up).unwrap().rect.max.y <= -100. + 0.01);
+    }
+
+    #[test]
+    fn plus_on_an_image_creates_a_linked_rectangle() {
+        const BLUE: [u8; 4] = [150, 200, 255, 255];
+        let mut b = Board::default();
+        let key = b.add_asset(b"logo", "image/png");
+        let img = b.add_image(key, r(0., 0., 120., 40.));
+        let (n, e) = b.spawn_next(img, Side::Right, 100., Y, BLUE).unwrap();
+        let new = b.node(n).unwrap();
+        assert_eq!(new.kind, Kind::Rect);
+        assert_eq!(new.color, BLUE);
+        assert!(new.image.is_none());
+        assert_eq!(new.rect.size(), Kind::Rect.default_size());
+        assert_eq!(new.rect.min.x, 220., "à 100 du bord droit du logo");
+        assert_eq!(new.rect.center().y, 20., "centré sur le logo");
+        let edge = b.edge(e).unwrap();
+        assert_eq!((edge.from, edge.to), (End::Node(img), End::Node(n)));
     }
 
     #[test]
