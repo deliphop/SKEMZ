@@ -71,7 +71,7 @@ grep -rnE "TcpStream|UdpSocket|std::net" src/ || echo "aucun usage réseau"
 
 Pour une preuve à l'exécution : lance l'app, puis dans un Terminal `lsof -i -a -c tableau` ne doit rien afficher.
 
-## Limites connues (version 0.5.1)
+## Limites connues (version 0.5.2)
 
 - Un seul utilisateur, pas de collaboration.
 - La mise en forme s'applique au bloc entier : pas de gras sur un seul mot.
@@ -100,6 +100,10 @@ Pour une preuve à l'exécution : lance l'app, puis dans un Terminal `lsof -i -a
 - `src/images.rs` : import et affichage des images.
 - `src/export.rs` : export PDF (via SVG et svg2pdf).
 - `src/layout.rs` : alignement, répartition et repères, testés.
+
+## Icône
+
+`assets/icon/icon.svg` (grandes tailles) et `assets/icon/icon-petit.svg` (16 et 32 px, simplifiée pour rester lisible) sont les sources. `Tableau.icns` (macOS) et `icon-256.png` (icône de fenêtre) en sont tirés. Si le Finder affiche encore l'ancienne icône après une mise à jour, déplacer `Tableau.app` hors de `/Applications` puis l'y remettre.
 
 ## Polices
 

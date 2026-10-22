@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Variante simplifiée pour 16 et 32 px : traits épais, pas de détails. -->
+  <defs>
+    <linearGradient id="fond" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FBFBF8"/>
+      <stop offset="1" stop-color="#E4E4DC"/>
+    </linearGradient>
+  </defs>
+  <rect x="64" y="64" width="896" height="896" rx="200" fill="url(#fond)" stroke="#BDBDB4" stroke-width="24"/>
+  <path d="M 470 360 L 620 360 Q 700 360 700 440 L 700 540"
+        fill="none" stroke="#1E1E1E" stroke-width="80" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 610 500 L 700 590 L 790 500"
+        fill="none" stroke="#1E1E1E" stroke-width="80" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="190" y="210" width="300" height="300" rx="30" fill="#FFD84A"/>
+  <rect x="510" y="620" width="340" height="230" rx="40" fill="#8EC3FF" stroke="#1F6FEB" stroke-width="44"/>
+</svg>

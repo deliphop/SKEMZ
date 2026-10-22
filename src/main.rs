@@ -21,6 +21,10 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Tableau")
+            // Icône de la fenêtre (Linux, Windows, et Mac hors du paquet .app).
+            .with_icon(std::sync::Arc::new(
+                eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon/icon-256.png")).expect("icône valide"),
+            ))
             .with_inner_size([1280.0, 820.0])
             .with_min_inner_size([640.0, 400.0]),
         ..Default::default()
