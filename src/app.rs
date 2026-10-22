@@ -142,7 +142,7 @@ enum Pending {
     Open,
 }
 
-pub struct TableauApp {
+pub struct SkemzApp {
     board: Board,
     history: History,
     cam: Camera,
@@ -188,7 +188,7 @@ pub struct TableauApp {
     guides: Vec<Guide>,
 }
 
-impl TableauApp {
+impl SkemzApp {
     pub fn new(cc: &eframe::CreationContext<'_>, open: Option<PathBuf>) -> Self {
         cc.egui_ctx.set_theme(egui::Theme::Light);
         crate::fonts::install(&cc.egui_ctx);
@@ -2403,7 +2403,7 @@ impl TableauApp {
     }
 
     fn update_title(&mut self, ctx: &egui::Context) {
-        let t = format!("{}{} — Tableau", if self.dirty { "• " } else { "" }, self.file_name());
+        let t = format!("{}{} — SKEMZ", if self.dirty { "• " } else { "" }, self.file_name());
         if t != self.title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(t.clone()));
             self.title = t;
@@ -2604,7 +2604,7 @@ fn draw_ghost(painter: &egui::Painter, r: Rect, kind: Kind) {
     }
 }
 
-impl eframe::App for TableauApp {
+impl eframe::App for SkemzApp {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.now = ctx.input(|i| i.time);

@@ -10,13 +10,13 @@ pub const EXTENSION: &str = "board";
 /// Dialogue "Ouvrir" natif.
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub fn pick_open() -> Option<PathBuf> {
-    rfd::FileDialog::new().add_filter("Tableau", &[EXTENSION]).pick_file()
+    rfd::FileDialog::new().add_filter("Schéma SKEMZ", &[EXTENSION]).pick_file()
 }
 
 /// Dialogue "Enregistrer sous" natif.
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub fn pick_save(current: Option<&Path>) -> Option<PathBuf> {
-    let mut d = rfd::FileDialog::new().add_filter("Tableau", &[EXTENSION]);
+    let mut d = rfd::FileDialog::new().add_filter("Schéma SKEMZ", &[EXTENSION]);
     match current {
         Some(p) => {
             if let Some(dir) = p.parent() {
@@ -51,7 +51,7 @@ pub fn pick_save_pdf(name: &str, dir: Option<&Path>) -> Option<PathBuf> {
 // on utilise un fichier fixe dans le dossier personnel.
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn pick_open() -> Option<PathBuf> {
-    let p = home().join(format!("tableau.{EXTENSION}"));
+    let p = home().join(format!("skemz.{EXTENSION}"));
     p.exists().then_some(p)
 }
 
@@ -67,7 +67,7 @@ pub fn pick_save_pdf(name: &str, _dir: Option<&Path>) -> Option<PathBuf> {
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn pick_save(current: Option<&Path>) -> Option<PathBuf> {
-    Some(current.map(Path::to_path_buf).unwrap_or_else(|| home().join(format!("tableau.{EXTENSION}"))))
+    Some(current.map(Path::to_path_buf).unwrap_or_else(|| home().join(format!("skemz.{EXTENSION}"))))
 }
 
 #[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
@@ -92,7 +92,7 @@ pub fn write_atomic(path: &Path, contents: &str) -> std::io::Result<()> {
 
 /// Comme `write_atomic`, pour un contenu binaire (PDF).
 pub fn write_bytes_atomic(path: &Path, contents: &[u8]) -> std::io::Result<()> {
-    let tmp = path.with_extension("tmp-tableau");
+    let tmp = path.with_extension("tmp-skemz");
     std::fs::write(&tmp, contents)?;
     std::fs::rename(&tmp, path)
 }
@@ -113,15 +113,25 @@ pub struct Session {
     pub board: Board,
 }
 
-/// macOS : ~/Library/Application Support/Tableau/session.json
+/// macOS : ~/Library/Application Support/SKEMZ/session.json
 pub fn session_path() -> PathBuf {
+    session_dir("SKEMZ", "skemz").join("session.json")
+}
+
+/// Emplacement utilisé avant le changement de nom (app « Tableau »).
+fn legacy_session_path() -> PathBuf {
+    session_dir("Tableau", "tableau").join("session.json")
+}
+
+fn session_dir(name: &str, linux_name: &str) -> PathBuf {
     #[cfg(target_os = "macos")]
-    let base = home().join("Library/Application Support/Tableau");
+    let base = home().join("Library/Application Support").join(name);
     #[cfg(target_os = "windows")]
-    let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(home).join("Tableau");
+    let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(home).join(name);
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    let base = home().join(".local/share/tableau");
-    base.join("session.json")
+    let base = home().join(".local/share").join(linux_name);
+    let _ = (name, linux_name);
+    base
 }
 
 pub fn save_session(s: &Session) -> std::io::Result<()> {
@@ -129,9 +139,13 @@ pub fn save_session(s: &Session) -> std::io::Result<()> {
     write_atomic(&session_path(), &json)
 }
 
+/// La session de SKEMZ, ou à défaut celle laissée par l'ancienne app
+/// « Tableau » : le travail en cours survit au changement de nom.
 pub fn load_session() -> Option<Session> {
-    let s = std::fs::read_to_string(session_path()).ok()?;
-    serde_json::from_str(&s).ok()
+    [session_path(), legacy_session_path()]
+        .iter()
+        .find_map(|p| std::fs::read_to_string(p).ok())
+        .and_then(|s| serde_json::from_str(&s).ok())
 }
 
 #[cfg(test)]
@@ -140,7 +154,7 @@ mod tests {
 
     #[test]
     fn atomic_write_then_load() {
-        let dir = std::env::temp_dir().join(format!("tableau-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("skemz-test-{}", std::process::id()));
         let path = dir.join("essai.board");
         let mut b = Board::default();
         b.add_node(crate::board::Kind::Sticky, egui::Rect::from_min_size(egui::pos2(0., 0.), egui::vec2(1., 1.)), [0; 4]);

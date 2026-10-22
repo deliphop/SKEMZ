@@ -1,8 +1,8 @@
 [package]
-name = "tableau"
-version = "0.5.2"
+name = "skemz"
+version = "0.6.0"
 edition = "2024"
-description = "Tableau blanc local, sans réseau"
+description = "SKEMZ : schémas techniques, tableau blanc local, sans réseau"
 
 [dependencies]
 base64 = "0.22"

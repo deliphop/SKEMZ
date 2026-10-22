@@ -1,16 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <!-- Variante simplifiée pour 16 et 32 px : traits épais, pas de détails. -->
-  <defs>
-    <linearGradient id="fond" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#FBFBF8"/>
-      <stop offset="1" stop-color="#E4E4DC"/>
-    </linearGradient>
-  </defs>
-  <rect x="64" y="64" width="896" height="896" rx="200" fill="url(#fond)" stroke="#BDBDB4" stroke-width="24"/>
-  <path d="M 470 360 L 620 360 Q 700 360 700 440 L 700 540"
-        fill="none" stroke="#1E1E1E" stroke-width="80" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M 610 500 L 700 590 L 790 500"
-        fill="none" stroke="#1E1E1E" stroke-width="80" stroke-linecap="round" stroke-linejoin="round"/>
-  <rect x="190" y="210" width="300" height="300" rx="30" fill="#FFD84A"/>
-  <rect x="510" y="620" width="340" height="230" rx="40" fill="#8EC3FF" stroke="#1F6FEB" stroke-width="44"/>
+  <!-- Variante 16/32 px : fond plus grand, traits plus épais, écarts plus larges. -->
+  <rect x="48" y="48" width="928" height="928" rx="210" fill="#1B1D23" stroke="#4A4E59" stroke-width="40"/>
+  <path d="M 740 280 L 380 280 Q 290 280 290 370 L 290 422 Q 290 512 380 512 L 644 512 Q 734 512 734 602 L 734 654 Q 734 744 644 744 L 284 744"
+        fill="none" stroke="#FFB020" stroke-width="124" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="740" cy="280" r="96" fill="#FFFFFF"/>
+  <rect x="200" y="660" width="168" height="168" rx="28" fill="#FFFFFF"/>
 </svg>

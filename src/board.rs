@@ -507,7 +507,7 @@ impl Board {
             && h.version > FORMAT_VERSION
         {
             return Err(format!(
-                "Ce fichier vient d'une version plus récente de Tableau (format {}, celle-ci lit jusqu'au format {FORMAT_VERSION}).",
+                "Ce fichier vient d'une version plus récente de SKEMZ (format {}, celle-ci lit jusqu'au format {FORMAT_VERSION}).",
                 h.version
             ));
         }

@@ -2325,6 +2325,23 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "33f4fe9184a62d842c9ef383018f3306d8ba224fd9d836f56d7288308847c256"
 
 [[package]]
+name = "skemz"
+version = "0.6.0"
+dependencies = [
+ "base64",
+ "eframe",
+ "egui",
+ "image",
+ "resvg",
+ "rfd",
+ "serde",
+ "serde_json",
+ "svg2pdf",
+ "ttf-parser",
+ "usvg",
+]
+
+[[package]]
 name = "skrifa"
 version = "0.42.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2516,23 +2533,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "unicode-ident",
-]
-
-[[package]]
-name = "tableau"
-version = "0.5.2"
-dependencies = [
- "base64",
- "eframe",
- "egui",
- "image",
- "resvg",
- "rfd",
- "serde",
- "serde_json",
- "svg2pdf",
- "ttf-parser",
- "usvg",
 ]
 
 [[package]]

@@ -1,6 +1,8 @@
-# Tableau
+# SKEMZ
 
-Un tableau blanc local, écrit en Rust avec egui. Pas de compte, pas de cloud, aucune connexion réseau.
+Schémas techniques (flux de signal, câblage, régie) sur un tableau blanc local, écrit en Rust avec egui. Pas de compte, pas de cloud, aucune connexion réseau.
+
+SKEMZ s'appelait « Tableau » jusqu'à la version 0.5.
 
 ## Installer sur macOS
 
@@ -17,7 +19,7 @@ Un tableau blanc local, écrit en Rust avec egui. Pas de compte, pas de cloud, a
    ```sh
    ./creer-app-mac.sh
    ```
-   La première compilation prend quelques minutes (téléchargement et compilation des dépendances). Elle produit `Tableau.app`, à glisser dans `/Applications`.
+   La première compilation prend quelques minutes (téléchargement et compilation des dépendances). Elle produit `SKEMZ.app`, à glisser dans `/Applications`.
 
 Pour lancer sans créer l'app : `cargo run --release`.
 
@@ -58,7 +60,7 @@ Pour lancer sans créer l'app : `cargo run --release`.
 
 - **Tes tableaux** : fichiers `.board` là où tu les enregistres. C'est du JSON lisible, que tu peux sauvegarder, versionner avec git ou ouvrir dans un éditeur de texte. Les images importées sont dedans (en base64) : un fichier se partage seul. Une image de plus de 3000 px est réduite à l'import.
 - **Compatibilité** : un fichier sans image ni texte mis en forme reste au format 1, lisible par la version 0.3. Avec ces nouveautés, il passe au format 2, que la 0.3 refusera d'ouvrir.
-- **La session en cours** : `~/Library/Application Support/Tableau/session.json`, réécrite quelques secondes après chaque modification et à la fermeture. Au lancement suivant, tu retrouves exactement ton travail, même non enregistré.
+- **La session en cours** : `~/Library/Application Support/SKEMZ/session.json`, réécrite quelques secondes après chaque modification et à la fermeture. Au lancement suivant, tu retrouves exactement ton travail, même non enregistré. Au premier lancement, SKEMZ reprend la session laissée par l'ancienne app « Tableau ».
 
 Rien d'autre n'est écrit nulle part, et rien ne sort de la machine.
 
@@ -69,9 +71,9 @@ cargo tree -e normal | grep -iE "reqwest|hyper|ureq|curl|rustls|openssl|tokio|so
 grep -rnE "TcpStream|UdpSocket|std::net" src/ || echo "aucun usage réseau"
 ```
 
-Pour une preuve à l'exécution : lance l'app, puis dans un Terminal `lsof -i -a -c tableau` ne doit rien afficher.
+Pour une preuve à l'exécution : lance l'app, puis dans un Terminal `lsof -i -a -c skemz` ne doit rien afficher.
 
-## Limites connues (version 0.5.2)
+## Limites connues (version 0.6)
 
 - Un seul utilisateur, pas de collaboration.
 - La mise en forme s'applique au bloc entier : pas de gras sur un seul mot.
@@ -103,7 +105,7 @@ Pour une preuve à l'exécution : lance l'app, puis dans un Terminal `lsof -i -a
 
 ## Icône
 
-`assets/icon/icon.svg` (grandes tailles) et `assets/icon/icon-petit.svg` (16 et 32 px, simplifiée pour rester lisible) sont les sources. `Tableau.icns` (macOS) et `icon-256.png` (icône de fenêtre) en sont tirés. Si le Finder affiche encore l'ancienne icône après une mise à jour, déplacer `Tableau.app` hors de `/Applications` puis l'y remettre.
+`assets/icon/icon.svg` (grandes tailles) et `assets/icon/icon-petit.svg` (16 et 32 px, simplifiée pour rester lisible) sont les sources. `SKEMZ.icns` (macOS) et `icon-256.png` (icône de fenêtre) en sont tirés. Le symbole : une route coudée, comme les flèches de l'app, qui dessine un S, d'un point de départ à un bloc d'arrivée. Si le Finder affiche encore l'ancienne icône après une mise à jour, déplacer `SKEMZ.app` hors de `/Applications` puis l'y remettre.
 
 ## Polices
 
