@@ -55,6 +55,7 @@ Rien n'est mis en ligne : on transmet les archives par mail, disque partagé ou 
 | Mise en forme | Sélectionner une ou plusieurs formes (ou éditer) : une barre apparaît au-dessus. Police, taille, gras, italique, souligné, barré, alignement. Le style s'applique à tout le texte de la forme. **Cmd+B / Cmd+I / Cmd+U** marchent aussi pendant la frappe |
 | Listes | Taper `- ` (ou `* `) en début de ligne crée une puce. **Entrée** continue la liste, **Entrée** sur une puce vide en sort. **Tab / Maj+Tab** changent le niveau (• ◦ ▪). Boutons **• Liste** et **1. Liste** dans la barre ; les numéros se recalculent seuls |
 | Importer une image | **Fichier > Importer une image…** (**Maj+Cmd+K**) ou glisser un fichier PNG, JPEG ou SVG depuis le Finder. L'image est enregistrée dans le fichier `.board`. Redimensionner garde les proportions (**Maj** pour les libérer) |
+| Bibliothèque | Bouton **Bibliothèque** (ou **Cmd+L**) : panneau à droite avec des symboles prêts (caméras, mélangeur, matrice, projecteur…). **Clic** sur une vignette : posée au centre de la vue. **Glisser** une vignette : posée là où tu lâches. Clic droit : renommer, afficher dans le dossier, supprimer. Voir la section dédiée plus bas |
 | Exporter en PDF | **Fichier > Exporter en PDF…** (**Cmd+E**). Format ajusté au contenu, A4 ou A3, orientation, tout le tableau ou seulement la sélection. Le PDF est vectoriel : texte sélectionnable, logos SVG nets |
 | Forme suivante | Survoler une forme ou une image fait apparaître 4 **+**. Clic : crée la forme suivante de ce côté, reliée par une flèche, prête à écrire. Glisser depuis un **+** : relie à l'élément visé, ou crée une forme là où tu lâches. Depuis une image, la forme créée est un rectangle standard |
 | Relier | Outil flèche : glisser d'un élément à un autre. La flèche suit les éléments |
@@ -77,10 +78,21 @@ Rien n'est mis en ligne : on transmet les archives par mail, disque partagé ou 
 | Déplacer finement | Flèches du clavier (**Maj** = pas de 10) |
 | Fichier | **Cmd+N** nouveau, **Cmd+O** ouvrir, **Cmd+S** enregistrer, **Maj+Cmd+S** enregistrer sous |
 
+## Bibliothèque d'objets
+
+La bibliothèque est **un simple dossier d'images** (PNG, JPEG ou SVG). Chaque sous-dossier devient une catégorie du panneau ; une image posée à la racine va dans « Sans catégorie ». Le panneau relit le dossier toutes les 2 secondes : une image copiée depuis le Finder ou l'Explorateur apparaît d'elle-même.
+
+- **Ajouter** : menu **Options > Ajouter des images…**, ou sélectionner une image du schéma puis **Options > Ajouter l'image sélectionnée** (une fenêtre propose aussitôt de la renommer). Ou tout simplement copier des fichiers dans le dossier (**Options > Ouvrir le dossier**). Un fichier existant n'est jamais écrasé : le nouveau devient « Nom (2) ».
+- **Emplacement par défaut** : dossier `Bibliothèque` à côté de la session (`~/Library/Application Support/SKEMZ/` sur Mac, `%APPDATA%\SKEMZ\` sur Windows, `~/.local/share/skemz/` sur Linux). Au tout premier lancement, SKEMZ y dépose 16 symboles génériques. Si tu les supprimes, ils ne reviennent pas tout seuls : **Options > Remettre les symboles de départ** les recopie (sans rien écraser).
+- **Partager avec l'équipe** : **Options > Changer d'emplacement…** et choisir un dossier commun (disque réseau, dossier synchronisé, clé USB). Tout le monde voit alors les mêmes objets. Supprimer ou renommer une vignette agit sur le fichier, donc pour tout le monde : la fenêtre de suppression le rappelle. **Revenir au dossier par défaut** ne supprime rien.
+- **Dans le schéma**, une image posée depuis la bibliothèque est **copiée** dans le fichier `.board`, comme une image importée. Modifier ou supprimer l'objet de la bibliothèque ne change pas les schémas déjà faits, et un `.board` envoyé à un collègue s'ouvre sans sa bibliothèque.
+- **Symboles fournis** : dessins génériques faits pour SKEMZ (mêmes couleurs que le logo), sans marque. Ce ne sont **pas** des représentations d'un ATEM ou d'une caméra précise. Pour des modèles réels, importer ses propres images (photos produit, pictos du fabricant) : vérifier alors que leur licence permet cet usage, surtout si les schémas sortent de la maison.
+
 ## Où sont mes données ?
 
 - **Tes tableaux** : fichiers `.board` là où tu les enregistres. C'est du JSON lisible, que tu peux sauvegarder, versionner avec git ou ouvrir dans un éditeur de texte. Les images importées sont dedans (en base64) : un fichier se partage seul. Une image de plus de 3000 px est réduite à l'import.
 - **Compatibilité** : un fichier sans image ni texte mis en forme reste au format 1, lisible par la version 0.3. Avec ces nouveautés, il passe au format 2, que la 0.3 refusera d'ouvrir.
+- **La bibliothèque** : un dossier d'images ordinaire (voir plus haut). Son emplacement, s'il a été changé, est noté dans `reglages.json`, à côté de la session.
 - **La session en cours** : `~/Library/Application Support/SKEMZ/session.json`, réécrite quelques secondes après chaque modification et à la fermeture. Au lancement suivant, tu retrouves exactement ton travail, même non enregistré. Au premier lancement, SKEMZ reprend la session laissée par l'ancienne app « Tableau ».
 
 Rien d'autre n'est écrit nulle part, et rien ne sort de la machine.
@@ -94,7 +106,7 @@ grep -rnE "TcpStream|UdpSocket|std::net" src/ || echo "aucun usage réseau"
 
 Pour une preuve à l'exécution : lance l'app, puis dans un Terminal `lsof -i -a -c skemz` ne doit rien afficher.
 
-## Limites connues (version 0.7)
+## Limites connues (version 0.8)
 
 - Un seul utilisateur, pas de collaboration.
 - La mise en forme s'applique au bloc entier : pas de gras sur un seul mot.
@@ -111,6 +123,8 @@ Pour une preuve à l'exécution : lance l'app, puis dans un Terminal `lsof -i -a
 - Double-cliquer un fichier `.board` dans le Finder n'ouvre pas encore l'app : utiliser **Fichier > Ouvrir**.
 - Windows : version jamais exécutée par son auteur (compilée depuis un Mac) ; le `.exe` n'a pas d'icône dans l'Explorateur (seulement dans la fenêtre et la barre des tâches).
 - Linux : PC 64 bits x86_64 seulement (pas de version ARM).
+- Bibliothèque : seulement des images. Enregistrer un groupe de formes et de flèches comme objet réutilisable est prévu pour plus tard.
+- Bibliothèque sur un disque réseau lent : la relecture du dossier s'espace d'elle-même (jusqu'à 30 s) pour ne pas figer l'app, une image ajoutée par un collègue peut donc mettre un peu plus de temps à apparaître. Pas de verrou : deux personnes qui renomment le même fichier en même temps, la dernière gagne.
 - L'historique d'annulation garde les 200 dernières étapes et ne survit pas à la fermeture.
 
 ## Structure du code
@@ -125,6 +139,9 @@ Pour une preuve à l'exécution : lance l'app, puis dans un Terminal `lsof -i -a
 - `src/images.rs` : import et affichage des images.
 - `src/export.rs` : export PDF (via SVG et svg2pdf).
 - `src/layout.rs` : alignement, répartition et repères, testés.
+- `src/library.rs` : dossier de la bibliothèque (lecture, ajout, renommage, réglages), testé.
+- `src/library_panel.rs` : panneau de la bibliothèque.
+- `assets/bibliotheque/` : sources SVG des symboles de départ.
 
 ## Icône
 

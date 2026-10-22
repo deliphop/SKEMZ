@@ -83,9 +83,13 @@ pub fn is_vector(asset: &Asset) -> bool {
 /// Image prête pour l'écran. Les SVG sont rendus à `px` pixels sur leur plus
 /// grand côté ; les images matricielles gardent leur taille (bornée).
 pub fn rasterize(asset: &Asset, px: u32) -> Result<ColorImage, String> {
-    let bytes = asset_bytes(asset)?;
-    if is_vector(asset) {
-        let tree = usvg::Tree::from_data(&bytes, &svg_options()).map_err(|e| format!("SVG illisible : {e}"))?;
+    rasterize_bytes(&asset_bytes(asset)?, is_vector(asset), px)
+}
+
+/// Comme `rasterize`, depuis les octets d'un fichier (vignettes de la bibliothèque).
+pub fn rasterize_bytes(bytes: &[u8], svg: bool, px: u32) -> Result<ColorImage, String> {
+    if svg {
+        let tree = usvg::Tree::from_data(bytes, &svg_options()).map_err(|e| format!("SVG illisible : {e}"))?;
         let s = tree.size();
         let scale = px.clamp(16, MAX_TEXTURE_PX) as f32 / s.width().max(s.height()).max(1.0);
         let (w, h) = ((s.width() * scale).ceil().max(1.0) as u32, (s.height() * scale).ceil().max(1.0) as u32);
@@ -93,9 +97,10 @@ pub fn rasterize(asset: &Asset, px: u32) -> Result<ColorImage, String> {
         resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());
         return Ok(ColorImage::from_rgba_premultiplied([w as usize, h as usize], pixmap.data()));
     }
-    let mut img = image::load_from_memory(&bytes).map_err(|e| format!("Image illisible : {e}"))?;
-    if img.width().max(img.height()) > MAX_TEXTURE_PX {
-        img = img.resize(MAX_TEXTURE_PX, MAX_TEXTURE_PX, image::imageops::FilterType::Triangle);
+    let mut img = image::load_from_memory(bytes).map_err(|e| format!("Image illisible : {e}"))?;
+    let limit = px.clamp(16, MAX_TEXTURE_PX);
+    if img.width().max(img.height()) > limit {
+        img = img.resize(limit, limit, image::imageops::FilterType::Triangle);
     }
     let rgba = img.to_rgba8();
     Ok(ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], rgba.as_raw()))

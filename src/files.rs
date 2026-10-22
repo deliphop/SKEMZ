@@ -80,6 +80,42 @@ pub fn pick_save_pdf(name: &str, dir: Option<&Path>) -> Option<PathBuf> {
     d.save_file().map(|p| if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) { p } else { p.with_extension("pdf") })
 }
 
+/// Dialogue « Ajouter des images » (plusieurs à la fois).
+pub fn pick_images() -> Vec<PathBuf> {
+    if without_dialogs() {
+        return pick_image().into_iter().collect();
+    }
+    rfd::FileDialog::new().add_filter("Image", &crate::images::EXTENSIONS).pick_files().unwrap_or_default()
+}
+
+/// Dialogue « Choisir un dossier ».
+pub fn pick_folder(start: Option<&Path>) -> Option<PathBuf> {
+    if without_dialogs() {
+        return std::env::var_os("SKEMZ_DOSSIER_TEST").map(PathBuf::from);
+    }
+    let mut d = rfd::FileDialog::new();
+    if let Some(s) = start {
+        d = d.set_directory(s);
+    }
+    d.pick_folder()
+}
+
+/// Montre un fichier ou un dossier dans le Finder / l'Explorateur / le gestionnaire de fichiers.
+pub fn reveal(path: &Path) -> Result<(), String> {
+    use std::process::Command;
+    #[cfg(target_os = "macos")]
+    let r = if path.is_file() { Command::new("open").arg("-R").arg(path).spawn() } else { Command::new("open").arg(path).spawn() };
+    #[cfg(target_os = "windows")]
+    let r = if path.is_file() {
+        Command::new("explorer").arg(format!("/select,{}", path.display())).spawn()
+    } else {
+        Command::new("explorer").arg(path).spawn()
+    };
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let r = Command::new("xdg-open").arg(if path.is_file() { path.parent().unwrap_or(path) } else { path }).spawn();
+    r.map(|_| ()).map_err(|e| format!("Impossible d'ouvrir le dossier : {e}"))
+}
+
 fn with_extension(p: PathBuf) -> PathBuf {
     if p.extension().is_some_and(|e| e == EXTENSION) { p } else { p.with_extension(EXTENSION) }
 }
@@ -133,6 +169,11 @@ pub fn session_path() -> PathBuf {
 /// Emplacement utilisé avant le changement de nom (app « Tableau »).
 fn legacy_session_path() -> PathBuf {
     session_dir("Tableau", "tableau").join("session.json")
+}
+
+/// Dossier des données de l'app (session, réglages, bibliothèque par défaut).
+pub fn app_dir() -> PathBuf {
+    session_dir("SKEMZ", "skemz")
 }
 
 fn session_dir(name: &str, linux_name: &str) -> PathBuf {

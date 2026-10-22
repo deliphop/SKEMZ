@@ -10,6 +10,7 @@ mod files;
 mod fonts;
 mod images;
 mod layout;
+mod library;
 mod lists;
 mod route;
 mod text;

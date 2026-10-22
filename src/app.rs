@@ -9,13 +9,16 @@ use crate::layout::{self, AlignOp, Axis, Guide};
 use crate::lists::{self, ListKind};
 use crate::route::{self, Side, Who};
 use crate::text::{self, TEXT_DARK, c32, darker, is_dark};
+
+#[path = "library_panel.rs"]
+mod library_panel;
 use egui::{
     Align, Color32, CornerRadius, CursorIcon, Event, FontId, Key, Modifiers, PointerButton, Pos2, Rect,
     Sense, Shape, Stroke, StrokeKind, TextEdit, Ui, Vec2, pos2, vec2,
 };
 use egui::text::{CCursor, CCursorRange, LayoutJob};
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 // ---------------------------------------------------------------- Couleurs
@@ -186,6 +189,7 @@ pub struct SkemzApp {
     last_ctx: egui::Context,
     /// Repères affichés pendant un déplacement ou un redimensionnement.
     guides: Vec<Guide>,
+    lib: library_panel::LibraryState,
 }
 
 impl SkemzApp {
@@ -229,6 +233,7 @@ impl SkemzApp {
             files_hovered: false,
             last_ctx: cc.egui_ctx.clone(),
             guides: Vec::new(),
+            lib: library_panel::LibraryState::new(),
         };
         match open {
             Some(p) => app.open_path(p),
@@ -622,6 +627,9 @@ impl SkemzApp {
                 i.consume_key(cmd_shift, Key::K),
             )
         });
+        if ctx.input_mut(|i| i.consume_key(cmd, Key::L)) {
+            self.lib.open = !self.lib.open;
+        }
         if bold || italic || underline {
             let targets = self.format_targets();
             if let Some(first) = targets.first().and_then(|id| self.board.node(*id)) {
@@ -644,7 +652,7 @@ impl SkemzApp {
             self.stop_editing();
             self.import_dialog();
         }
-        if self.is_editing() {
+        if self.is_editing() || (self.lib.open && self.lib.typing) || self.lib.dialog.is_some() {
             return;
         }
 
@@ -802,6 +810,10 @@ impl SkemzApp {
             if ui.button("Tout voir").on_hover_text(format!("{CMD}+1")).clicked() {
                 self.fit_all();
             }
+            ui.separator();
+            if ui.selectable_label(self.lib.open, "Bibliothèque").on_hover_text(format!("Équipements à glisser sur le schéma ({CMD}+L)")).clicked() {
+                self.lib.open = !self.lib.open;
+            }
         });
     }
 
@@ -937,6 +949,7 @@ impl SkemzApp {
             let at = pointer.map(|p| to_world(self, p)).unwrap_or_else(|| to_world(self, area.center()));
             self.import_images(dropped, at);
         }
+        self.handle_library_drop(&resp, origin, &painter);
 
         // --- Déplacement de la vue au bouton du milieu
         if resp.dragged_by(PointerButton::Middle) || resp.dragged_by(PointerButton::Secondary) {
@@ -1460,6 +1473,11 @@ impl SkemzApp {
 
     /// Importe des images autour de `at` (monde). Une seule étape d'annulation.
     fn import_images(&mut self, paths: Vec<PathBuf>, at: Pos2) {
+        self.import_images_sized(paths, at, IMAGE_MAX);
+    }
+
+    /// Importe des images autour de `at`, ramenées à `max` unités au plus.
+    fn import_images_sized(&mut self, paths: Vec<PathBuf>, at: Pos2, max: f32) {
         self.stop_editing();
         let before = self.board.clone();
         let mut added = Vec::new();
@@ -1474,7 +1492,7 @@ impl SkemzApp {
                 Ok(im) => {
                     let key = self.board.add_asset(&im.bytes, im.mime);
                     self.broken_images.remove(&key);
-                    let size = images::initial_size(im.size, IMAGE_MAX);
+                    let size = images::initial_size(im.size, max);
                     added.push(self.board.add_image(key, Rect::from_center_size(center, size)));
                     center += vec2(30.0, 30.0);
                 }
@@ -2637,6 +2655,9 @@ impl eframe::App for SkemzApp {
             ui.add_space(2.0);
         });
         egui::Panel::bottom("etat").show(ui, |ui| self.status_bar(ui));
+        if self.lib.open {
+            egui::Panel::right("bibliotheque").resizable(true).default_size(250.0).size_range(180.0..=520.0).show(ui, |ui| self.library_panel(ui));
+        }
         self.last_ctx = ctx.clone();
         let canvas = egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
             self.canvas(ui);
@@ -2644,6 +2665,7 @@ impl eframe::App for SkemzApp {
         });
         self.format_bar(&ctx, canvas.inner);
         self.export_dialog(&ctx);
+        self.library_dialogs(&ctx);
         self.confirm_dialog(&ctx);
         self.update_title(&ctx);
         self.autosave(&ctx);

@@ -39,3 +39,6 @@ Survoler un bloc fait apparaître des « + » pour créer le bloc suivant relié
 flèche. Double-clic pour écrire. Ctrl+E pour exporter en PDF.
 Les raccourcis notés « Cmd » dans la documentation Mac sont ici « Ctrl ».
 Les schémas s'enregistrent en fichiers .board, à partager tels quels.
+Bibliothèque (Ctrl+L) : symboles prêts à glisser sur le schéma. Pour partager les
+mêmes objets avec l'équipe : Options > Changer d'emplacement, puis choisir un
+dossier commun (disque réseau, dossier synchronisé).

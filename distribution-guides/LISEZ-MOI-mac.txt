@@ -43,3 +43,6 @@ UTILISATION
 Survoler un bloc fait apparaître des « + » pour créer le bloc suivant relié par une
 flèche. Double-clic pour écrire. Cmd+E pour exporter en PDF.
 Les schémas s'enregistrent en fichiers .board, à partager tels quels.
+Bibliothèque (Cmd+L) : symboles prêts à glisser sur le schéma. Pour partager les
+mêmes objets avec l'équipe : Options > Changer d'emplacement, puis choisir un
+dossier commun (disque réseau, dossier synchronisé).
