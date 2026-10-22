@@ -1,0 +1,41 @@
+SKEMZ pour Windows
+==================
+
+SKEMZ dessine des schémas techniques (flux de signal, câblage, régie).
+Tout reste sur votre PC : pas de compte, pas de cloud, aucune connexion réseau.
+Windows 10 ou 11, 64 bits. Aucune installation : c'est un seul fichier.
+
+
+INSTALLER
+---------
+1. Clic droit sur le fichier .zip > « Extraire tout… ».
+2. Ranger le dossier SKEMZ où vous voulez (par exemple dans Documents).
+3. Double-cliquer sur SKEMZ.exe. Pour l'avoir sous la main : clic droit >
+   « Épingler à la barre des tâches » ou « Envoyer vers > Bureau (créer un raccourci) ».
+
+
+PREMIER LANCEMENT : L'AVERTISSEMENT DE WINDOWS
+----------------------------------------------
+SKEMZ n'est pas signé numériquement (c'est payant). Windows peut afficher
+« Windows a protégé votre ordinateur ». C'est normal. Pour l'ouvrir :
+  1. Cliquer sur « Informations complémentaires ».
+  2. Cliquer sur « Exécuter quand même ».
+Cette étape n'est à faire qu'une fois.
+
+Si l'antivirus de l'entreprise bloque le fichier, demander au service informatique
+de l'autoriser : c'est fréquent pour un programme récent et non signé.
+
+
+SI LA FENÊTRE NE S'OUVRE PAS
+----------------------------
+SKEMZ utilise OpenGL. Sur un PC sans pilote graphique à jour (machine virtuelle,
+bureau à distance, très vieux poste), la fenêtre peut ne pas s'ouvrir. Mettre à
+jour le pilote de la carte graphique règle en général le problème.
+
+
+UTILISATION
+-----------
+Survoler un bloc fait apparaître des « + » pour créer le bloc suivant relié par une
+flèche. Double-clic pour écrire. Ctrl+E pour exporter en PDF.
+Les raccourcis notés « Cmd » dans la documentation Mac sont ici « Ctrl ».
+Les schémas s'enregistrent en fichiers .board, à partager tels quels.

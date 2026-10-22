@@ -1,0 +1,45 @@
+SKEMZ pour macOS
+================
+
+SKEMZ dessine des schémas techniques (flux de signal, câblage, régie).
+Tout reste sur votre Mac : pas de compte, pas de cloud, aucune connexion réseau.
+Compatible Mac Intel et Apple Silicon, macOS 11 ou plus récent.
+
+
+INSTALLER
+---------
+1. Décompresser le fichier .zip (double-clic).
+2. Glisser SKEMZ.app dans le dossier Applications.
+
+
+PREMIER LANCEMENT : L'AVERTISSEMENT D'APPLE
+-------------------------------------------
+SKEMZ n'est pas signé auprès d'Apple (c'est payant). Au premier lancement, macOS
+affiche un message du type « Apple ne peut pas vérifier que SKEMZ ne contient pas
+de logiciel malveillant ». C'est normal. Pour l'ouvrir :
+
+macOS 15 (Sequoia) et plus récent :
+  1. Double-cliquer sur SKEMZ, puis cliquer sur « Terminé » (pas « Placer dans la corbeille »).
+  2. Ouvrir Réglages Système > Confidentialité et sécurité.
+  3. Descendre jusqu'à la section Sécurité : une ligne indique que SKEMZ a été bloqué.
+     Cliquer sur « Ouvrir quand même », puis s'identifier (mot de passe ou Touch ID).
+  4. Relancer SKEMZ et confirmer « Ouvrir ».
+  Le bouton « Ouvrir quand même » reste disponible environ une heure après la
+  tentative bloquée. S'il n'apparaît plus, refaire l'étape 1.
+
+macOS 14 (Sonoma) et plus ancien :
+  Clic droit (ou Ctrl+clic) sur SKEMZ > Ouvrir > Ouvrir.
+
+Si rien ne fonctionne (méthode de secours, dans le Terminal) :
+  xattr -dr com.apple.quarantine /Applications/SKEMZ.app
+
+Cette étape n'est à faire qu'une fois. Bon à savoir : une app copiée depuis une clé
+USB ou un disque réseau ne déclenche en général pas cet avertissement ; une app reçue
+par mail, navigateur ou AirDrop, si.
+
+
+UTILISATION
+-----------
+Survoler un bloc fait apparaître des « + » pour créer le bloc suivant relié par une
+flèche. Double-clic pour écrire. Cmd+E pour exporter en PDF.
+Les schémas s'enregistrent en fichiers .board, à partager tels quels.

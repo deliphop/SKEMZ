@@ -1,6 +1,6 @@
 [package]
 name = "skemz"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2024"
 description = "SKEMZ : schémas techniques, tableau blanc local, sans réseau"
 
@@ -21,9 +21,11 @@ usvg = { version = "0.45", default-features = false, features = ["text"] }
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 rfd = "0.17"
 
-# Uniquement pour compiler/tester sous Linux.
+# Linux : fenêtres X11 et Wayland ; boîtes de dialogue via le « portail »
+# du bureau (GNOME, KDE…), sans dépendre de GTK à la compilation.
 [target.'cfg(target_os = "linux")'.dependencies]
 eframe = { version = "0.37.0", default-features = false, features = ["default_fonts", "glow", "clipboard", "x11", "wayland"] }
+rfd = { version = "0.17", default-features = false, features = ["xdg-portal", "pollster"] }
 
 [profile.release]
 opt-level = 3

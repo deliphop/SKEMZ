@@ -491,6 +491,9 @@ impl SkemzApp {
 
     fn save_as(&mut self) {
         self.stop_editing();
+        if self.dialogs_missing() {
+            return;
+        }
         if let Some(p) = files::pick_save(self.path.as_deref()) {
             self.write_to(p);
         }
@@ -524,6 +527,9 @@ impl SkemzApp {
                 self.status = "Nouveau tableau".into();
             }
             Pending::Open => {
+                if self.dialogs_missing() {
+                    return;
+                }
                 if let Some(p) = files::pick_open() {
                     self.open_path(p);
                 }
@@ -1432,7 +1438,20 @@ impl SkemzApp {
         }
     }
 
+    /// Sous Linux sans portail ni zenity, aucun dialogue ne peut s'ouvrir :
+    /// on le dit plutôt que de ne rien faire.
+    fn dialogs_missing(&mut self) -> bool {
+        if files::dialogs_available() {
+            return false;
+        }
+        self.status = "Aucune boîte de dialogue disponible : installer le paquet « zenity » (ou xdg-desktop-portal).".into();
+        true
+    }
+
     fn import_dialog(&mut self) {
+        if self.dialogs_missing() {
+            return;
+        }
         if let Some(p) = files::pick_image() {
             let at = self.cam.to_world(Pos2::ZERO, (self.canvas_size / 2.0).to_pos2());
             self.import_images(vec![p], at);
@@ -2394,6 +2413,9 @@ impl SkemzApp {
         };
         let name = format!("{}.pdf", self.file_name().trim_end_matches(".board"));
         let dir = self.path.as_ref().and_then(|p| p.parent()).map(|p| p.to_path_buf());
+        if self.dialogs_missing() {
+            return;
+        }
         if let Some(path) = files::pick_save_pdf(&name, dir.as_deref()) {
             self.status = match files::write_bytes_atomic(&path, &pdf) {
                 Ok(()) => format!("PDF exporté : {}", file_label(&path)),

@@ -7,15 +7,44 @@ use std::path::{Path, PathBuf};
 
 pub const EXTENSION: &str = "board";
 
-/// Dialogue "Ouvrir" natif.
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+// Boîtes de dialogue du système : AppKit (macOS), Windows, et sous Linux le
+// « portail » du bureau (GNOME, KDE…) avec repli sur zenity.
+//
+// Pour les tests automatisés uniquement : avec SKEMZ_SANS_DIALOGUE=1, pas de
+// dialogue, des fichiers fixes dans le dossier personnel.
+
+fn without_dialogs() -> bool {
+    std::env::var_os("SKEMZ_SANS_DIALOGUE").is_some()
+}
+
+/// Sous Linux, un dialogue a-t-il une chance de s'ouvrir ? (portail joignable
+/// par D-Bus, ou zenity installé). Sinon, l'interface l'explique au lieu de
+/// ne rien faire.
+pub fn dialogs_available() -> bool {
+    if without_dialogs() || !cfg!(target_os = "linux") {
+        return true;
+    }
+    let has_bus = std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some()
+        || std::env::var_os("XDG_RUNTIME_DIR").is_some_and(|d| Path::new(&d).join("bus").exists());
+    let has_zenity = std::env::var_os("PATH")
+        .is_some_and(|p| std::env::split_paths(&p).any(|d| d.join("zenity").is_file()));
+    has_bus || has_zenity
+}
+
+/// Dialogue « Ouvrir ».
 pub fn pick_open() -> Option<PathBuf> {
+    if without_dialogs() {
+        let p = home().join(format!("skemz.{EXTENSION}"));
+        return p.exists().then_some(p);
+    }
     rfd::FileDialog::new().add_filter("Schéma SKEMZ", &[EXTENSION]).pick_file()
 }
 
-/// Dialogue "Enregistrer sous" natif.
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+/// Dialogue « Enregistrer sous ».
 pub fn pick_save(current: Option<&Path>) -> Option<PathBuf> {
+    if without_dialogs() {
+        return Some(current.map(Path::to_path_buf).unwrap_or_else(|| home().join(format!("skemz.{EXTENSION}"))));
+    }
     let mut d = rfd::FileDialog::new().add_filter("Schéma SKEMZ", &[EXTENSION]);
     match current {
         Some(p) => {
@@ -28,18 +57,22 @@ pub fn pick_save(current: Option<&Path>) -> Option<PathBuf> {
         }
         None => d = d.set_file_name(format!("Sans titre.{EXTENSION}")),
     }
-    d.save_file().map(|p| with_extension(p))
+    d.save_file().map(with_extension)
 }
 
 /// Dialogue « Importer une image ».
-#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub fn pick_image() -> Option<PathBuf> {
+    if without_dialogs() {
+        return ["png", "svg", "jpg"].iter().map(|e| home().join(format!("logo.{e}"))).find(|p| p.exists());
+    }
     rfd::FileDialog::new().add_filter("Image", &crate::images::EXTENSIONS).pick_file()
 }
 
 /// Dialogue « Enregistrer le PDF ».
-#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub fn pick_save_pdf(name: &str, dir: Option<&Path>) -> Option<PathBuf> {
+    if without_dialogs() {
+        return Some(home().join(name));
+    }
     let mut d = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).set_file_name(name);
     if let Some(dir) = dir {
         d = d.set_directory(dir);
@@ -47,36 +80,15 @@ pub fn pick_save_pdf(name: &str, dir: Option<&Path>) -> Option<PathBuf> {
     d.save_file().map(|p| if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) { p } else { p.with_extension("pdf") })
 }
 
-// Sous Linux (machine de développement uniquement), pas de dialogue natif :
-// on utilise un fichier fixe dans le dossier personnel.
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
-pub fn pick_open() -> Option<PathBuf> {
-    let p = home().join(format!("skemz.{EXTENSION}"));
-    p.exists().then_some(p)
-}
-
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
-pub fn pick_image() -> Option<PathBuf> {
-    ["png", "svg", "jpg"].iter().map(|e| home().join(format!("logo.{e}"))).find(|p| p.exists())
-}
-
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
-pub fn pick_save_pdf(name: &str, _dir: Option<&Path>) -> Option<PathBuf> {
-    Some(home().join(name))
-}
-
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
-pub fn pick_save(current: Option<&Path>) -> Option<PathBuf> {
-    Some(current.map(Path::to_path_buf).unwrap_or_else(|| home().join(format!("skemz.{EXTENSION}"))))
-}
-
-#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
 fn with_extension(p: PathBuf) -> PathBuf {
     if p.extension().is_some_and(|e| e == EXTENSION) { p } else { p.with_extension(EXTENSION) }
 }
 
 fn home() -> PathBuf {
-    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."))
 }
 
 /// Écrit d'abord dans un fichier temporaire puis le renomme :

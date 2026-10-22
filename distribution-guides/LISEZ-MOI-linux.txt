@@ -1,0 +1,35 @@
+SKEMZ pour Linux
+================
+
+SKEMZ dessine des schémas techniques (flux de signal, câblage, régie).
+Tout reste sur votre machine : pas de compte, pas de cloud, aucune connexion réseau.
+PC 64 bits (x86_64). Fonctionne sur Ubuntu 20.04+, Debian 10+, Fedora 29+,
+Linux Mint 20+, RHEL/Rocky 8+ et équivalents, sous X11 comme sous Wayland.
+
+
+INSTALLER (sans droits administrateur)
+--------------------------------------
+Dans un terminal, dans le dossier où se trouve le fichier reçu :
+  tar xzf SKEMZ-*-linux.tar.gz
+  cd SKEMZ-*-linux
+  ./installer.sh
+SKEMZ apparaît alors dans le menu des applications.
+
+Sans installer : ./skemz suffit pour le lancer depuis le dossier.
+
+
+BOÎTES DE DIALOGUE OUVRIR / ENREGISTRER
+---------------------------------------
+Elles passent par le bureau (GNOME, KDE, XFCE…). Sur un bureau minimal, si
+« Ouvrir » ne fait rien, SKEMZ affiche un message en bas de la fenêtre : installer
+alors zenity (Ubuntu/Debian : sudo apt install zenity ; Fedora : sudo dnf install zenity).
+
+
+UTILISATION
+-----------
+Survoler un bloc fait apparaître des « + » pour créer le bloc suivant relié par une
+flèche. Double-clic pour écrire. Ctrl+E pour exporter en PDF.
+Les raccourcis notés « Cmd » dans la documentation Mac sont ici « Ctrl ».
+Pour créer un embranchement, utiliser l'outil Flèche en partant d'une flèche
+existante (Alt+glisser est souvent réservé au déplacement des fenêtres sous Linux).
+Les schémas s'enregistrent en fichiers .board, à partager tels quels.
