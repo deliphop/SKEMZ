@@ -344,6 +344,10 @@ fn node_svg(s: &mut String, board: &Board, n: &Node, index: usize, layout: Layou
                 );
             }
         }
+        Kind::Table => {
+            table_svg(s, n, index, layout);
+            return;
+        }
         Kind::Text => {}
     }
     if !n.kind.has_text() || n.text.trim().is_empty() {
@@ -363,6 +367,85 @@ fn node_svg(s: &mut String, board: &Board, n: &Node, index: usize, layout: Layou
     );
     galley_svg(s, &g, pos, text::text_color(n), &FontSpec::of(n));
     s.push_str("</g>");
+}
+
+/// Tableau : fond, ligne d'en-tête, grille, puis le texte de chaque case,
+/// mis en page comme à l'écran (mêmes coupures de lignes).
+fn table_svg(s: &mut String, n: &Node, index: usize, layout: Layout) {
+    use crate::table::{PAD_X, PAD_Y};
+    let Some(t) = &n.table else { return };
+    let r = n.rect;
+    let _ = write!(s, r##"<rect x="{:.2}" y="{:.2}" width="{:.2}" height="{:.2}" rx="3" fill="#ffffff"/>"##, r.min.x, r.min.y, r.width(), r.height());
+    if t.header {
+        let mut fill = n.color;
+        fill[3] = 150;
+        let h = t.rows[0];
+        let _ = write!(
+            s,
+            r#"<path d="M {x0:.2} {y1:.2} V {y3:.2} Q {x0:.2} {y0:.2} {x3:.2} {y0:.2} H {x4:.2} Q {x1:.2} {y0:.2} {x1:.2} {y3:.2} V {y1:.2} Z" fill="{}"/>"#,
+            paint(c32(fill)),
+            x0 = r.min.x,
+            x1 = r.max.x,
+            x3 = r.min.x + 3.0,
+            x4 = r.max.x - 3.0,
+            y0 = r.min.y,
+            y3 = r.min.y + 3.0,
+            y1 = r.min.y + h
+        );
+    }
+    let mut x = r.min.x;
+    for w in &t.cols[..t.n_cols() - 1] {
+        x += w;
+        let _ = write!(s, r##"<line x1="{x:.2}" y1="{:.2}" x2="{x:.2}" y2="{:.2}" stroke="#c8c8c8" stroke-width="1"/>"##, r.min.y, r.max.y);
+    }
+    let mut y = r.min.y;
+    for h in &t.rows[..t.n_rows() - 1] {
+        y += h;
+        let _ = write!(s, r##"<line x1="{:.2}" y1="{y:.2}" x2="{:.2}" y2="{y:.2}" stroke="#c8c8c8" stroke-width="1"/>"##, r.min.x, r.max.x);
+    }
+    let i = r.shrink(0.75);
+    let _ = write!(
+        s,
+        r#"<rect x="{:.2}" y="{:.2}" width="{:.2}" height="{:.2}" rx="3" fill="none" stroke="{}" stroke-width="1.5"/>"#,
+        i.min.x,
+        i.min.y,
+        i.width(),
+        i.height(),
+        hex(darker(n.color))
+    );
+    let shown = t.evaluate();
+    let size = n.font_size();
+    for (ri, row) in shown.iter().enumerate() {
+        for (ci, v) in row.iter().enumerate() {
+            if v.text.is_empty() {
+                continue;
+            }
+            let header = ri == 0 && t.header;
+            let cr = t.cell_rect(r.min, ri, ci);
+            let inner = cr.shrink2(vec2(PAD_X, PAD_Y));
+            let g = layout(text::cell_job(n, &v.text, v.numeric, v.error, header, size, inner.width()));
+            let pos = text::cell_pos(n, v.numeric, inner);
+            let color = if v.error {
+                text::ERROR_RED
+            } else if header && is_dark(n.color) {
+                Color32::WHITE
+            } else {
+                text::TEXT_DARK
+            };
+            let mut f = FontSpec::of(n);
+            f.bold |= header;
+            let _ = write!(
+                s,
+                r#"<clipPath id="t{index}-{ri}-{ci}"><rect x="{:.2}" y="{:.2}" width="{:.2}" height="{:.2}"/></clipPath><g clip-path="url(#t{index}-{ri}-{ci})">"#,
+                cr.min.x,
+                cr.min.y,
+                cr.width(),
+                cr.height()
+            );
+            galley_svg(s, &g, pos, color, &f);
+            s.push_str("</g>");
+        }
+    }
 }
 
 /// Tracé d'une flèche : ligne à coudes arrondis et pointe ouverte.

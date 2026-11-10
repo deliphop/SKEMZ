@@ -48,13 +48,14 @@ Rien n'est mis en ligne : on transmet les archives par mail, disque partagé ou 
 
 | Action | Comment |
 |---|---|
-| Outils | Barre du haut, ou touches **V** sélection, **S** post-it, **R** rectangle, **O** ellipse, **T** texte, **A** flèche |
+| Outils | Barre du haut, ou touches **V** sélection, **S** post-it, **R** rectangle, **O** ellipse, **T** texte, **G** tableau, **A** flèche |
 | Créer | Clic (taille par défaut) ou glisser (taille libre) avec l'outil choisi |
 | Texte libre | Double-clic dans le vide |
 | Éditer un texte | Double-clic sur l'élément, ou **Entrée** quand il est sélectionné. **Échap** pour terminer |
 | Mise en forme | Sélectionner une ou plusieurs formes (ou éditer) : une barre apparaît au-dessus. Police, taille, gras, italique, souligné, barré, alignement. Le style s'applique à tout le texte de la forme. **Cmd+B / Cmd+I / Cmd+U** marchent aussi pendant la frappe |
 | Listes | Taper `- ` (ou `* `) en début de ligne crée une puce. **Entrée** continue la liste, **Entrée** sur une puce vide en sort. **Tab / Maj+Tab** changent le niveau (• ◦ ▪). Boutons **• Liste** et **1. Liste** dans la barre ; les numéros se recalculent seuls |
 | Importer une image | **Fichier > Importer une image…** (**Maj+Cmd+K**) ou glisser un fichier PNG, JPEG ou SVG depuis le Finder. L'image est enregistrée dans le fichier `.board`. Redimensionner garde les proportions (**Maj** pour les libérer) |
+| Tableau | Outil **Tableau** (**G**) : un clic crée un tableau de 3 × 3 prêt à remplir. Ou copier des cases dans Excel, Numbers ou Google Sheets puis **Cmd+V** sur le schéma. Voir la section dédiée plus bas |
 | Bibliothèque | Bouton **Bibliothèque** (ou **Cmd+L**) : panneau à droite avec des symboles prêts (caméras, mélangeur, matrice, projecteur…). **Clic** sur une vignette : posée au centre de la vue. **Glisser** une vignette : posée là où tu lâches. Clic droit : renommer, afficher dans le dossier, supprimer. Voir la section dédiée plus bas |
 | Exporter en PDF | **Fichier > Exporter en PDF…** (**Cmd+E**). Format ajusté au contenu, A4 ou A3, orientation, tout le tableau ou seulement la sélection. Le PDF est vectoriel : texte sélectionnable, logos SVG nets |
 | Forme suivante | Survoler une forme ou une image fait apparaître 4 **+**. Clic : crée la forme suivante de ce côté, reliée par une flèche, prête à écrire. Glisser depuis un **+** : relie à l'élément visé, ou crée une forme là où tu lâches. Depuis une image, la forme créée est un rectangle standard |
@@ -78,6 +79,30 @@ Rien n'est mis en ligne : on transmet les archives par mail, disque partagé ou 
 | Déplacer finement | Flèches du clavier (**Maj** = pas de 10) |
 | Fichier | **Cmd+N** nouveau, **Cmd+O** ouvrir, **Cmd+S** enregistrer, **Maj+Cmd+S** enregistrer sous |
 
+## Tableaux
+
+Un tableau se comporte comme un bloc : il se déplace, se relie par des flèches, a ses « + » et se cale sur les repères.
+
+- **Remplir** : double-clic sur une case (ou **Entrée** quand le tableau est sélectionné). **Tab** passe à la case suivante ; Tab dans la dernière case ajoute une ligne. **Maj+Tab** recule, **Entrée** descend, **Échap** termine.
+- **Coller depuis un tableur** : sur le schéma, crée un nouveau tableau ; dans une case en cours d'édition, remplit à partir de cette case (et agrandit le tableau si besoin). Une colonne copiée seule (sans tabulation) se colle seulement de cette seconde façon : sur le schéma, elle deviendrait un post-it.
+- **Copier vers un tableur** : sélectionner le tableau, **Cmd+C**, puis coller dans Excel : les valeurs arrivent dans les cases.
+- **Lignes et colonnes** : avec le tableau sélectionné, la barre propose **+ Ligne**, **+ Colonne**, **− Ligne**, **− Colonne** (par rapport à la dernière case cliquée) et **En-tête** (première ligne en titres). Glisser le bord d'une colonne change sa largeur ; la poignée du coin élargit toutes les colonnes. La hauteur des lignes suit le texte.
+- **Mise en forme** : police, taille, gras, italique… s'appliquent au tableau entier. Sans alignement choisi, les nombres sont à droite et le texte à gauche.
+
+**Calculs.** Une case qui commence par `=` est une formule :
+
+| Exemple | Résultat |
+|---|---|
+| `=B2*C2` | produit de deux cases (colonnes en lettres, lignes à partir de 1, en-tête compris, comme dans Excel) |
+| `=(B2+B3)/2` | les 4 opérations et les parenthèses |
+| `=SOMME(C2:C8)` | aussi `MOYENNE`, `MIN`, `MAX`, `NB` (nombre de cases chiffrées), ou leurs noms anglais `SUM`, `AVERAGE`, `COUNT` |
+| `=SOMME(B2;B5;10)` | plusieurs arguments, séparés par `;` |
+| `=C2*7,7%` | décimales avec `,` ou `.`, pourcentages |
+
+Les nombres se lisent comme on les écrit : `1'200.50`, `1 200,50`, `CHF 300.–`, `12 %`. Un résultat s'affiche en écriture suisse (`8'400.50`), avec 2 décimales s'il n'est pas entier. Une erreur s'affiche en rouge : `#REF!` (case inexistante ou supprimée), `#DIV/0!`, `#CYCLE!` (formule qui dépend d'elle-même), `#VALEUR!` (texte dans un calcul), `#NOM?` (fonction inconnue), `#ERREUR!` (formule mal écrite).
+
+Ajouter ou supprimer une ligne ou une colonne met les formules à jour, comme Excel. En plus : une ligne ajoutée juste sous la dernière ligne d'une somme placée plus bas entre dans la somme (le cas « ajouter un appareil au-dessus du total »).
+
 ## Bibliothèque d'objets
 
 La bibliothèque est **un simple dossier d'images** (PNG, JPEG ou SVG). Chaque sous-dossier devient une catégorie du panneau ; une image posée à la racine va dans « Sans catégorie ». Le panneau relit le dossier toutes les 2 secondes : une image copiée depuis le Finder ou l'Explorateur apparaît d'elle-même.
@@ -91,7 +116,7 @@ La bibliothèque est **un simple dossier d'images** (PNG, JPEG ou SVG). Chaque s
 ## Où sont mes données ?
 
 - **Tes tableaux** : fichiers `.board` là où tu les enregistres. C'est du JSON lisible, que tu peux sauvegarder, versionner avec git ou ouvrir dans un éditeur de texte. Les images importées sont dedans (en base64) : un fichier se partage seul. Une image de plus de 3000 px est réduite à l'import.
-- **Compatibilité** : un fichier sans image ni texte mis en forme reste au format 1, lisible par la version 0.3. Avec ces nouveautés, il passe au format 2, que la 0.3 refusera d'ouvrir.
+- **Compatibilité** : un fichier sans image ni texte mis en forme reste au format 1, lisible par la version 0.3. Avec ces nouveautés, il passe au format 2, que la 0.3 refusera d'ouvrir. Un fichier qui contient un tableau passe au format 3 : les versions avant la 0.10 refusent de l'ouvrir (avec un message clair). Mettre à jour tous les postes de l'équipe en même temps.
 - **La bibliothèque** : un dossier d'images ordinaire (voir plus haut). Son emplacement, s'il a été changé, est noté dans `reglages.json`, à côté de la session.
 - **La session en cours** : `~/Library/Application Support/SKEMZ/session.json`, réécrite quelques secondes après chaque modification et à la fermeture. Au lancement suivant, tu retrouves exactement ton travail, même non enregistré. Au premier lancement, SKEMZ reprend la session laissée par l'ancienne app « Tableau ».
 
@@ -106,7 +131,7 @@ grep -rnE "TcpStream|UdpSocket|std::net" src/ || echo "aucun usage réseau"
 
 Pour une preuve à l'exécution : lance l'app, puis dans un Terminal `lsof -i -a -c skemz` ne doit rien afficher.
 
-## Limites connues (version 0.9)
+## Limites connues (version 0.10)
 
 - Un seul utilisateur, pas de collaboration.
 - La mise en forme s'applique au bloc entier : pas de gras sur un seul mot.
@@ -125,6 +150,9 @@ Pour une preuve à l'exécution : lance l'app, puis dans un Terminal `lsof -i -a
 - Linux : PC 64 bits x86_64 seulement (pas de version ARM).
 - Bibliothèque : seulement des images. Enregistrer un groupe de formes et de flèches comme objet réutilisable est prévu pour plus tard.
 - Bibliothèque sur un disque réseau lent : la relecture du dossier s'espace d'elle-même (jusqu'à 30 s) pour ne pas figer l'app, une image ajoutée par un collègue peut donc mettre un peu plus de temps à apparaître. Pas de verrou : deux personnes qui renomment le même fichier en même temps, la dernière gagne.
+- Tableaux : pas de fusion de cases, pas de mise en forme case par case (ni couleur, ni gras sur une seule case), pas de tri, pas de hauteur de ligne réglable à la main.
+- Formules : uniquement les opérations et fonctions listées plus haut (pas de `SI`, pas de texte entre guillemets, pas de référence vers un autre tableau). Coller depuis Excel apporte les **valeurs**, jamais les formules : un total collé ne se recalcule pas.
+- Coller dans une case remplace le contenu des cases visées, formules comprises (comme dans Excel).
 - L'historique d'annulation garde les 200 dernières étapes et ne survit pas à la fermeture.
 
 ## Structure du code
@@ -139,6 +167,8 @@ Pour une preuve à l'exécution : lance l'app, puis dans un Terminal `lsof -i -a
 - `src/images.rs` : import et affichage des images.
 - `src/export.rs` : export PDF (via SVG et svg2pdf).
 - `src/layout.rs` : alignement, répartition et repères, testés.
+- `src/table.rs` : tableaux (grille, formules, lecture des nombres, collage), testé.
+- `src/table_ui.rs` : tableaux à l'écran (dessin, édition des cases, barre).
 - `src/library.rs` : dossier de la bibliothèque (lecture, ajout, renommage, réglages), testé.
 - `src/library_panel.rs` : panneau de la bibliothèque.
 - `assets/bibliotheque/` : sources SVG des symboles de départ.

@@ -83,3 +83,54 @@ pub fn galley_pos(n: &Node, inner: Rect, size: Vec2) -> Pos2 {
     let y = if n.valign_center() { inner.center().y - size.y / 2.0 } else { inner.min.y };
     pos2(x, y)
 }
+
+// ---------------------------------------------------------------- Tableaux
+
+pub const ERROR_RED: Color32 = Color32::from_rgb(200, 40, 40);
+
+/// Alignement d'une case : celui choisi pour le tableau, sinon les nombres
+/// à droite et le texte à gauche (comme dans un tableur).
+pub fn cell_align(n: &Node, numeric: bool) -> TextAlign {
+    n.style.align.unwrap_or(if numeric { TextAlign::Right } else { TextAlign::Left })
+}
+
+/// Mise en page du texte d'une case, à la taille d'écran `size`.
+pub fn cell_job(n: &Node, text: &str, numeric: bool, error: bool, header: bool, size: f32, wrap: f32) -> LayoutJob {
+    let s = &n.style;
+    let color = if error {
+        ERROR_RED
+    } else if header && is_dark(n.color) {
+        Color32::WHITE
+    } else {
+        TEXT_DARK
+    };
+    let line = Stroke::new((size / 14.0).max(1.0), color);
+    let format = TextFormat {
+        font_id: FontId::new(size, s.font.family(s.bold || header, s.italic)),
+        color,
+        underline: if s.underline { line } else { Stroke::NONE },
+        strikethrough: if s.strike { line } else { Stroke::NONE },
+        ..Default::default()
+    };
+    // Une case vide garde la hauteur d'une ligne.
+    let text = if text.is_empty() { " " } else { text };
+    let mut job = LayoutJob::single_section(text.to_owned(), format);
+    job.wrap.max_width = wrap.max(1.0);
+    job.halign = match cell_align(n, numeric) {
+        TextAlign::Left => Align::LEFT,
+        TextAlign::Center => Align::Center,
+        TextAlign::Right => Align::RIGHT,
+    };
+    job.keep_trailing_whitespace = true;
+    job
+}
+
+/// Point d'ancrage du galley d'une case dans sa zone intérieure.
+pub fn cell_pos(n: &Node, numeric: bool, inner: Rect) -> Pos2 {
+    let x = match cell_align(n, numeric) {
+        TextAlign::Left => inner.min.x,
+        TextAlign::Center => inner.center().x,
+        TextAlign::Right => inner.max.x,
+    };
+    pos2(x, inner.min.y)
+}

@@ -13,6 +13,7 @@ mod layout;
 mod library;
 mod lists;
 mod route;
+mod table;
 mod text;
 
 fn main() -> eframe::Result {

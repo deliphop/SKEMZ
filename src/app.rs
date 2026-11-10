@@ -8,10 +8,13 @@ use crate::images;
 use crate::layout::{self, AlignOp, Axis, Guide};
 use crate::lists::{self, ListKind};
 use crate::route::{self, Side, Who};
+use crate::table;
 use crate::text::{self, TEXT_DARK, c32, darker, is_dark};
 
 #[path = "library_panel.rs"]
 mod library_panel;
+#[path = "table_ui.rs"]
+mod table_ui;
 use egui::{
     Align, Color32, CornerRadius, CursorIcon, Event, FontId, Key, Modifiers, PointerButton, Pos2, Rect,
     Sense, Shape, Stroke, StrokeKind, TextEdit, Ui, Vec2, pos2, vec2,
@@ -52,6 +55,8 @@ const SNAP_PX: f32 = 6.0;
 const GUIDE: Color32 = Color32::from_rgb(242, 48, 138);
 /// Plus grand côté d'une image à l'import, en unités du tableau.
 const IMAGE_MAX: f32 = 400.0;
+/// Largeur minimale d'un tableau redimensionné.
+const MIN_TABLE_W: f32 = 80.0;
 
 /// Modification de mise en forme demandée par la barre ou un raccourci.
 #[derive(Clone, Copy)]
@@ -63,6 +68,8 @@ enum StyleOp {
     Underline(bool),
     Strike(bool),
     Align(TextAlign),
+    /// Alignement par défaut du type (tableau : selon le contenu).
+    AutoAlign,
 }
 
 impl StyleOp {
@@ -75,6 +82,7 @@ impl StyleOp {
             StyleOp::Underline(v) => s.underline = v,
             StyleOp::Strike(v) => s.strike = v,
             StyleOp::Align(a) => s.align = Some(a),
+            StyleOp::AutoAlign => s.align = None,
         }
     }
 }
@@ -92,16 +100,18 @@ enum Tool {
     Rect,
     Ellipse,
     Text,
+    Table,
     Arrow,
 }
 
 impl Tool {
-    const ALL: [(Tool, &'static str, &'static str, Key); 6] = [
+    const ALL: [(Tool, &'static str, &'static str, Key); 7] = [
         (Tool::Select, "Sélection", "V", Key::V),
         (Tool::Sticky, "Post-it", "S", Key::S),
         (Tool::Rect, "Rectangle", "R", Key::R),
         (Tool::Ellipse, "Ellipse", "O", Key::O),
         (Tool::Text, "Texte", "T", Key::T),
+        (Tool::Table, "Tableau", "G", Key::G),
         (Tool::Arrow, "Flèche", "A", Key::A),
     ];
 
@@ -111,6 +121,7 @@ impl Tool {
             Tool::Rect => Some(Kind::Rect),
             Tool::Ellipse => Some(Kind::Ellipse),
             Tool::Text => Some(Kind::Text),
+            Tool::Table => Some(Kind::Table),
             _ => None,
         }
     }
@@ -129,6 +140,8 @@ enum Drag {
     EdgeEnd { before: Board, edge: Id, to_end: bool },
     /// Déplacement d'un segment de flèche (`base` : tracé complet au départ).
     Segment { before: Board, edge: Id, base: Vec<Pos2>, k: usize, horizontal: bool, start: Pos2 },
+    /// Largeur d'une colonne de tableau.
+    ColResize { before: Board, id: Id, col: usize, start: Pos2, orig_w: f32 },
 }
 
 /// Poignées d'une flèche sélectionnée.
@@ -190,6 +203,11 @@ pub struct SkemzApp {
     /// Repères affichés pendant un déplacement ou un redimensionnement.
     guides: Vec<Guide>,
     lib: library_panel::LibraryState,
+    /// Case de tableau en cours d'édition (tableau, ligne, colonne).
+    cell: Option<(Id, usize, usize)>,
+    focus_cell: bool,
+    /// Dernière case active d'un tableau (pour ajouter ou supprimer une ligne).
+    table_cursor: Option<(Id, usize, usize)>,
 }
 
 impl SkemzApp {
@@ -234,6 +252,9 @@ impl SkemzApp {
             last_ctx: cc.egui_ctx.clone(),
             guides: Vec::new(),
             lib: library_panel::LibraryState::new(),
+            cell: None,
+            focus_cell: false,
+            table_cursor: None,
         };
         match open {
             Some(p) => app.open_path(p),
@@ -337,6 +358,9 @@ impl SkemzApp {
     }
 
     fn create_node(&mut self, kind: Kind, rect: Rect) -> Id {
+        if kind == Kind::Table {
+            return self.create_table(rect);
+        }
         self.stop_editing();
         let before = self.board.clone();
         let color = if kind == Kind::Text {
@@ -362,6 +386,11 @@ impl SkemzApp {
     }
 
     fn start_editing(&mut self, id: Id) {
+        if self.board.node(id).is_some_and(|n| n.kind == Kind::Table) {
+            let (r, c) = self.table_cursor.filter(|t| t.0 == id).map(|t| (t.1, t.2)).unwrap_or((0, 0));
+            self.start_cell_edit(id, r, c);
+            return;
+        }
         if !self.board.node(id).is_some_and(|n| n.kind.has_text()) {
             return;
         }
@@ -378,7 +407,7 @@ impl SkemzApp {
     }
 
     fn is_editing(&self) -> bool {
-        self.editing.is_some() || self.editing_label.is_some()
+        self.editing.is_some() || self.editing_label.is_some() || self.cell.is_some()
     }
 
     fn start_label_edit(&mut self, edge: Id) {
@@ -406,7 +435,8 @@ impl SkemzApp {
 
     fn stop_editing(&mut self) {
         self.stop_label_edit();
-        let Some(id) = self.editing.take() else { return };
+        let cell = self.cell.take().map(|c| c.0);
+        let Some(id) = self.editing.take().or(cell) else { return };
         let before = self.edit_before.take();
         // Un bloc de texte vide n'a pas de raison d'exister.
         if let Some(n) = self.board.node(id)
@@ -435,7 +465,14 @@ impl SkemzApp {
         let drop: Vec<Id> = sub.nodes.iter().map(|n| n.id).filter(|id| !keep.contains(id)).collect();
         sub.delete_nodes(&drop);
         sub.edges.retain(|e| e.from.node_id().is_some() && e.to.node_id().is_some());
-        let text = sub.nodes.iter().map(|n| n.text.as_str()).filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n\n");
+        // Un tableau part en texte tabulé : il se colle tel quel dans un tableur.
+        let text = sub
+            .nodes
+            .iter()
+            .map(|n| n.table.as_ref().map(|t| t.to_tsv()).unwrap_or_else(|| n.text.clone()))
+            .filter(|t| !t.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n");
         // Marqueur pour reconnaître notre propre copie au moment de coller.
         let marker = if text.is_empty() { "\u{200B}".to_string() } else { text };
         ctx.copy_text(marker.clone());
@@ -464,6 +501,10 @@ impl SkemzApp {
                 }
             }
             self.selection = new_ids;
+        } else if table::looks_tabular(text) {
+            self.paste_table(text);
+            self.selected_edge = None;
+            return;
         } else if !text.trim().is_empty() {
             // Texte venant d'ailleurs : on en fait un post-it au centre de la vue.
             let center = self.cam.to_world(Pos2::ZERO, (self.canvas_size / 2.0).to_pos2());
@@ -1017,6 +1058,8 @@ impl SkemzApp {
                 }
             } else if self.plus_hit(origin, sp).is_some() {
                 CursorIcon::PointingHand
+            } else if self.col_border_hit(to_world(self, sp)).is_some() || matches!(self.drag, Drag::ColResize { .. }) {
+                CursorIcon::ResizeHorizontal
             } else if self.handle_hit(origin, sp).is_some() || matches!(self.drag, Drag::Resize { .. }) {
                 CursorIcon::ResizeNwSe
             } else if self.board.node_at(to_world(self, sp)).is_some() {
@@ -1039,6 +1082,8 @@ impl SkemzApp {
         self.draw_edges(&painter, origin);
         let grow = self.draw_nodes(&painter, origin);
         self.draw_overlays(&painter, origin, pointer);
+        let rows = self.measure_tables(&painter);
+        self.apply_table_rows(rows);
 
         // Les blocs de texte prennent la hauteur de leur texte.
         if matches!(self.drag, Drag::None) {
@@ -1055,11 +1100,12 @@ impl SkemzApp {
         }
 
         self.text_editor(ui, origin);
+        self.cell_editor(ui, origin);
         self.label_editor(ui, origin);
     }
 
     fn handle_rect(&self, origin: Pos2) -> Option<(Id, Rect)> {
-        if self.selection.len() != 1 || self.editing.is_some() {
+        if self.selection.len() != 1 || self.editing.is_some() || self.cell.is_some() {
             return None;
         }
         let id = self.selection[0];
@@ -1079,12 +1125,13 @@ impl SkemzApp {
         }
         let w = self.cam.to_world(origin, sp);
         // Clic dans le nœud en cours d'édition : laisser le champ de texte gérer.
-        if let Some(e) = self.editing
+        if let Some(e) = self.editing.or(self.cell.map(|c| c.0))
             && self.board.node(e).is_some_and(|n| n.contains(w))
         {
             return;
         }
         let resize = self.handle_hit(origin, sp);
+        let border = if resize.is_none() && self.tool == Tool::Select { self.col_border_hit(w) } else { None };
         self.stop_editing();
         match self.tool {
             Tool::Select if alt && self.edge_near(w, 8.0 / self.cam.zoom, None).is_some() => {
@@ -1097,6 +1144,9 @@ impl SkemzApp {
                     && let Some(n) = self.board.node(id)
                 {
                     self.drag = Drag::Resize { before: self.board.clone(), id, orig: n.rect, start: w };
+                } else if let Some((id, col)) = border {
+                    let orig_w = self.board.node(id).and_then(|n| n.table.as_ref()).map(|t| t.cols[col]).unwrap_or(0.0);
+                    self.drag = Drag::ColResize { before: self.board.clone(), id, col, start: w, orig_w };
                 } else if let Some(id) = self.board.node_at(w) {
                     if !self.selection.contains(&id) {
                         if shift {
@@ -1156,8 +1206,18 @@ impl SkemzApp {
                     }
                 }
             }
-            Drag::Resize { id, orig, start, .. } => {
+            Drag::ColResize { id, col, start, orig_w, .. } => {
+                let (id, col, w) = (*id, *col, *orig_w + (w.x - start.x));
+                self.set_col_width(id, col, w);
+            }
+            Drag::Resize { before, id, orig, start } => {
                 let (id, orig, start) = (*id, *orig, *start);
+                // Un tableau s'élargit en élargissant ses colonnes ; sa hauteur suit le contenu.
+                if let Some(cols) = before.node(id).and_then(|n| n.table.as_ref()).map(|t| t.cols.clone()) {
+                    let new_w = (orig.width() + w.x - start.x).max(MIN_TABLE_W);
+                    self.resize_table(id, &cols, orig, new_w);
+                    return;
+                }
                 let mut max = (orig.max + (w - start)).max(orig.min + vec2(24.0, 24.0));
                 // Une image garde ses proportions (Maj pour les libérer).
                 if self.board.node(id).is_some_and(|n| n.kind == Kind::Image) && !self.mods.shift {
@@ -1212,7 +1272,7 @@ impl SkemzApp {
     fn end_drag(&mut self) {
         self.guides.clear();
         match std::mem::replace(&mut self.drag, Drag::None) {
-            Drag::EdgeEnd { before, .. } | Drag::Segment { before, .. } => {
+            Drag::EdgeEnd { before, .. } | Drag::Segment { before, .. } | Drag::ColResize { before, .. } => {
                 if !before.same_content(&self.board) {
                     self.history.push(before);
                     self.changed();
@@ -1259,6 +1319,16 @@ impl SkemzApp {
     }
 
     fn click(&mut self, w: Pos2, shift: bool) {
+        // Édition d'une case : un clic dans le même tableau change de case.
+        if let Some((id, _, _)) = self.cell {
+            if let Some((r, c)) = self.cell_at(id, w) {
+                self.cell = Some((id, r, c));
+                self.focus_cell = true;
+                self.table_cursor = Some((id, r, c));
+                return;
+            }
+            self.stop_editing();
+        }
         if let Some(e) = self.editing {
             if self.board.node(e).is_some_and(|n| n.contains(w)) {
                 return;
@@ -1278,6 +1348,9 @@ impl SkemzApp {
                         self.selection = vec![id];
                     }
                     self.selected_edge = None;
+                    if let Some((r, c)) = self.cell_at(id, w) {
+                        self.table_cursor = Some((id, r, c));
+                    }
                 } else if let Some((e, _)) = self.edge_near(w, 6.0 / self.cam.zoom, None) {
                     self.selection.clear();
                     self.selected_edge = Some(e);
@@ -1296,6 +1369,14 @@ impl SkemzApp {
     }
 
     fn double_click(&mut self, w: Pos2) {
+        if let Some(id) = self.board.node_at(w)
+            && let Some((r, c)) = self.cell_at(id, w)
+        {
+            if self.cell != Some((id, r, c)) {
+                self.start_cell_edit(id, r, c);
+            }
+            return;
+        }
         if let Some(id) = self.board.node_at(w) {
             if !self.board.node(id).is_some_and(|n| n.kind.has_text()) {
                 return;
@@ -1361,6 +1442,7 @@ impl SkemzApp {
                     painter.add(Shape::ellipse_stroke(sr.center(), sr.size() / 2.0, Stroke::new((2.0 * z).max(1.0), darker(n.color))));
                 }
                 Kind::Image => self.draw_image(painter, n, sr),
+                Kind::Table => self.draw_table(painter, n, sr),
                 Kind::Text => {}
             }
             if !n.kind.has_text() {
@@ -2055,10 +2137,10 @@ impl SkemzApp {
 
     /// Formes visées par la barre de mise en forme.
     fn format_targets(&self) -> Vec<Id> {
-        if let Some(e) = self.editing {
+        if let Some(e) = self.editing.or(self.cell.map(|c| c.0)) {
             return vec![e];
         }
-        self.selection.iter().copied().filter(|id| self.board.node(*id).is_some_and(|n| n.kind.has_text())).collect()
+        self.selection.iter().copied().filter(|id| self.board.node(*id).is_some_and(|n| n.kind.has_text() || n.kind == Kind::Table)).collect()
     }
 
     fn apply_style(&mut self, targets: &[Id], op: StyleOp) {
@@ -2066,7 +2148,7 @@ impl SkemzApp {
             return;
         }
         // En édition, la modification rejoint l'étape d'annulation de l'édition.
-        if self.editing.is_none() {
+        if self.editing.is_none() && self.cell.is_none() {
             self.checkpoint();
         } else {
             self.changed();
@@ -2316,13 +2398,29 @@ impl SkemzApp {
             op = Some(StyleOp::Strike(!st.strike));
         }
         ui.separator();
-        let align = first.align();
+        // Tableau sans choix : nombres à droite, texte à gauche (aucun bouton allumé).
+        let align = if first.kind == Kind::Table { first.style.align } else { Some(first.align()) };
         for (a, tip) in [(TextAlign::Left, "Aligner à gauche"), (TextAlign::Center, "Centrer"), (TextAlign::Right, "Aligner à droite")] {
-            if align_button(ui, a, align == a).on_hover_text(tip).clicked() {
-                op = Some(StyleOp::Align(a));
+            if align_button(ui, a, align == Some(a)).on_hover_text(tip).clicked() {
+                // Re-cliquer l'alignement choisi d'un tableau revient à l'automatique.
+                let a2 = if first.kind == Kind::Table && align == Some(a) { None } else { Some(a) };
+                op = Some(match a2 {
+                    Some(a) => StyleOp::Align(a),
+                    None => StyleOp::AutoAlign,
+                });
             }
         }
         ui.separator();
+        // Tableau : lignes et colonnes à la place des listes.
+        if targets.iter().any(|id| self.board.node(*id).is_some_and(|n| n.kind == Kind::Table)) {
+            if let Some(op) = op {
+                self.apply_style(targets, op);
+            }
+            if let [id] = targets {
+                self.table_controls(ui, *id);
+            }
+            return;
+        }
         let bullets = self.list_state(targets, ListKind::Bullet);
         let numbers = self.list_state(targets, ListKind::Number);
         let mut list = None;

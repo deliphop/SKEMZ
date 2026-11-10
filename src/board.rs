@@ -5,6 +5,7 @@
 
 use crate::fonts::FontChoice;
 use crate::route::{self, Side};
+use crate::table::Table;
 use egui::{Pos2, Rect, Vec2, vec2};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -13,9 +14,9 @@ use std::sync::Arc;
 pub type Id = u64;
 
 /// Version du format de fichier. À incrémenter si la structure change.
-/// 2 : images, styles de texte. Une version plus ancienne de l'app refuse
-/// ces fichiers avec un message clair au lieu d'une erreur obscure.
-pub const FORMAT_VERSION: u32 = 2;
+/// 2 : images, styles de texte. 3 : tableaux. Une version plus ancienne de
+/// l'app refuse ces fichiers avec un message clair au lieu d'une erreur obscure.
+pub const FORMAT_VERSION: u32 = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Kind {
@@ -24,6 +25,7 @@ pub enum Kind {
     Ellipse,
     Text,
     Image,
+    Table,
 }
 
 impl Kind {
@@ -35,12 +37,13 @@ impl Kind {
             Kind::Ellipse => vec2(160.0, 120.0),
             Kind::Text => vec2(220.0, 40.0),
             Kind::Image => vec2(200.0, 200.0),
+            Kind::Table => vec2(360.0, 96.0),
         }
     }
 
     /// Ce type de forme peut-il porter du texte ?
     pub fn has_text(self) -> bool {
-        self != Kind::Image
+        !matches!(self, Kind::Image | Kind::Table)
     }
 }
 
@@ -91,6 +94,9 @@ pub struct Node {
     /// Clé de l'image dans `Board::assets` (formes de type `Image`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<String>,
+    /// Contenu des formes de type `Table`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub table: Option<Table>,
 }
 
 fn is_default_style(s: &TextStyle) -> bool {
@@ -101,6 +107,7 @@ impl Node {
     pub fn font_size(&self) -> f32 {
         self.style.size.unwrap_or(match self.kind {
             Kind::Text => 20.0,
+            Kind::Table => 14.0,
             _ => 16.0,
         })
     }
@@ -238,7 +245,7 @@ impl Board {
 
     pub fn add_node(&mut self, kind: Kind, rect: Rect, color: [u8; 4]) -> Id {
         let id = self.alloc_id();
-        self.nodes.push(Node { id, kind, rect, text: String::new(), color, style: TextStyle::default(), image: None });
+        self.nodes.push(Node { id, kind, rect, text: String::new(), color, style: TextStyle::default(), image: None, table: None });
         id
     }
 
@@ -273,6 +280,18 @@ impl Board {
     }
 
     /// Le fichier a-t-il besoin du format 2 (images, texte mis en forme) ?
+    fn needs_v3(&self) -> bool {
+        self.nodes.iter().any(|n| n.kind == Kind::Table)
+    }
+
+    /// Ajoute un tableau ; le cadre prend la taille de la grille.
+    pub fn add_table(&mut self, at: Pos2, table: Table, color: [u8; 4]) -> Id {
+        let id = self.alloc_id();
+        let rect = Rect::from_min_size(at, table.size());
+        self.nodes.push(Node { id, kind: Kind::Table, rect, text: String::new(), color, style: TextStyle::default(), image: None, table: Some(table) });
+        id
+    }
+
     fn needs_v2(&self) -> bool {
         self.nodes.iter().any(|n| n.kind == Kind::Image || !is_default_style(&n.style))
     }
@@ -350,7 +369,7 @@ impl Board {
     pub fn next_shape(&self, id: Id, shape_color: [u8; 4]) -> Option<(Kind, Vec2, [u8; 4], TextStyle)> {
         let n = self.node(id)?;
         Some(match n.kind {
-            Kind::Image => (Kind::Rect, Kind::Rect.default_size(), shape_color, TextStyle::default()),
+            Kind::Image | Kind::Table => (Kind::Rect, Kind::Rect.default_size(), shape_color, TextStyle::default()),
             k => (k, n.rect.size(), n.color, n.style.clone()),
         })
     }
@@ -493,7 +512,13 @@ impl Board {
         let mut b = self.clone();
         b.gc_assets();
         // Format 1 tant que possible : l'ancienne version de l'app peut encore l'ouvrir.
-        b.version = if b.needs_v2() { FORMAT_VERSION } else { 1 };
+        b.version = if b.needs_v3() {
+            3
+        } else if b.needs_v2() {
+            2
+        } else {
+            1
+        };
         serde_json::to_string_pretty(&b).expect("la sérialisation d'un Board ne peut pas échouer")
     }
 
@@ -692,7 +717,7 @@ mod tests {
 
     #[test]
     fn ellipse_clip_lands_on_ellipse() {
-        let n = Node { id: 1, kind: Kind::Ellipse, rect: r(0., 0., 200., 100.), text: String::new(), color: Y, style: TextStyle::default(), image: None };
+        let n = Node { id: 1, kind: Kind::Ellipse, rect: r(0., 0., 200., 100.), text: String::new(), color: Y, style: TextStyle::default(), image: None, table: None };
         let q = route::clip_to_border(&n, n.rect.center(), p(1000., 400.));
         let d = (q - n.rect.center()) / vec2(100., 50.);
         assert!((d.x * d.x + d.y * d.y - 1.0).abs() < 1e-3);
@@ -906,4 +931,22 @@ mod tests {
         cam.zoom_at(origin, screen, 1000.0);
         assert_eq!(cam.zoom, MAX_ZOOM);
     }
+
+    #[test]
+    fn tables_need_format_3_and_survive_a_round_trip() {
+        let mut b = Board::default();
+        b.add_node(Kind::Rect, r(0., 0., 10., 10.), Y);
+        assert!(b.to_json().contains("\"version\": 1"));
+        let mut t = crate::table::Table::new(2, 2, 100.0, 30.0);
+        t.cells[1][1] = "=1+1".into();
+        let id = b.add_table(Pos2::new(5.0, 5.0), t, Y);
+        let json = b.to_json();
+        assert!(json.contains("\"version\": 3"));
+        let back = Board::from_json(&json).unwrap();
+        let n = back.node(id).unwrap();
+        assert_eq!(n.kind, Kind::Table);
+        assert_eq!(n.rect.size(), vec2(200.0, 60.0));
+        assert_eq!(n.table.as_ref().unwrap().cells[1][1], "=1+1");
+    }
+
 }

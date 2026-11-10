@@ -42,3 +42,5 @@ Les schémas s'enregistrent en fichiers .board, à partager tels quels.
 Bibliothèque (Ctrl+L) : symboles prêts à glisser sur le schéma. Pour partager les
 mêmes objets avec l'équipe : Options > Changer d'emplacement, puis choisir un
 dossier commun (disque réseau, dossier synchronisé).
+Tableau (touche G) : double-clic dans une case pour écrire, Tab pour avancer.
+Des cases copiées dans Excel se collent avec Ctrl+V. Calculs : =SOMME(B2:B8), =B2*C2…
