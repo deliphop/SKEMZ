@@ -10,11 +10,14 @@ use std::path::{Path, PathBuf};
 const STARTER: &[(&str, &str, &[u8])] = &[
     ("Caméras", "Caméra PTZ.svg", include_bytes!("../assets/bibliotheque/Caméras/Caméra PTZ.svg")),
     ("Caméras", "Caméra.svg", include_bytes!("../assets/bibliotheque/Caméras/Caméra.svg")),
+    ("Caméras", "Caméra NDI.svg", include_bytes!("../assets/bibliotheque/Caméras/Caméra NDI.svg")),
+    ("Diffusion", "Mur LED.svg", include_bytes!("../assets/bibliotheque/Diffusion/Mur LED.svg")),
     ("Diffusion", "Prompteur.svg", include_bytes!("../assets/bibliotheque/Diffusion/Prompteur.svg")),
     ("Diffusion", "Vidéoprojecteur.svg", include_bytes!("../assets/bibliotheque/Diffusion/Vidéoprojecteur.svg")),
     ("Diffusion", "Écran.svg", include_bytes!("../assets/bibliotheque/Diffusion/Écran.svg")),
     ("Informatique", "Ordinateur portable.svg", include_bytes!("../assets/bibliotheque/Informatique/Ordinateur portable.svg")),
     ("Informatique", "Ordinateur.svg", include_bytes!("../assets/bibliotheque/Informatique/Ordinateur.svg")),
+    ("Informatique", "Routeur.svg", include_bytes!("../assets/bibliotheque/Informatique/Routeur.svg")),
     ("Informatique", "Switch réseau.svg", include_bytes!("../assets/bibliotheque/Informatique/Switch réseau.svg")),
     ("Lumière", "Console lumière.svg", include_bytes!("../assets/bibliotheque/Lumière/Console lumière.svg")),
     ("Lumière", "Projecteur de scène.svg", include_bytes!("../assets/bibliotheque/Lumière/Projecteur de scène.svg")),
@@ -25,6 +28,14 @@ const STARTER: &[(&str, &str, &[u8])] = &[
     ("Vidéo", "Matrice vidéo.svg", include_bytes!("../assets/bibliotheque/Vidéo/Matrice vidéo.svg")),
     ("Vidéo", "Mélangeur vidéo.svg", include_bytes!("../assets/bibliotheque/Vidéo/Mélangeur vidéo.svg")),
 ];
+
+/// Symboles apparus après la 0.8 : ils sont ajoutés une fois chez ceux
+/// qui avaient déjà une bibliothèque (voir `seed`).
+const ADDED_AFTER_08: &[&str] = &["Caméras/Caméra NDI.svg", "Diffusion/Mur LED.svg", "Informatique/Routeur.svg"];
+
+fn starter_key(cat: &str, file: &str) -> String {
+    format!("{cat}/{file}")
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Item {
@@ -84,12 +95,52 @@ pub fn fingerprint(dir: &Path) -> u64 {
 
 /// Au tout premier usage (dossier absent) : crée le dossier et y dépose les
 /// symboles de départ. Ne fait rien ensuite, même si on les supprime.
-pub fn seed_if_new(dir: &Path) -> std::io::Result<bool> {
+#[cfg(test)]
+fn seed_if_new(dir: &Path) -> std::io::Result<bool> {
     if dir.exists() {
         return Ok(false);
     }
     add_starter(dir)?;
     Ok(true)
+}
+
+/// Dépose les symboles de départ que cette bibliothèque n'a jamais reçus :
+/// tous au premier lancement, puis seulement les nouveaux d'une mise à jour.
+/// Un symbole déjà proposé puis supprimé ne revient pas. Renvoie le nombre
+/// de fichiers ajoutés.
+pub fn seed(app_dir: &Path, dir: &Path) -> std::io::Result<usize> {
+    let mut c = load_config(app_dir);
+    let mut offered: Vec<String> = match c.proposes.take() {
+        Some(v) => v,
+        None if dir.exists() => STARTER
+            .iter()
+            .map(|(cat, f, _)| starter_key(cat, f))
+            .filter(|k| !ADDED_AFTER_08.contains(&k.as_str()))
+            .collect(),
+        None => Vec::new(),
+    };
+    let mut added = 0;
+    let mut changed = false;
+    for (cat, file, bytes) in STARTER {
+        let key = starter_key(cat, file);
+        if offered.contains(&key) {
+            continue;
+        }
+        let folder = dir.join(cat);
+        std::fs::create_dir_all(&folder)?;
+        let p = folder.join(file);
+        if !p.exists() {
+            std::fs::write(&p, bytes)?;
+            added += 1;
+        }
+        offered.push(key);
+        changed = true;
+    }
+    if changed || !config_path(app_dir).exists() {
+        c.proposes = Some(offered);
+        save_config(app_dir, &c)?;
+    }
+    Ok(added)
 }
 
 /// Remet les symboles de départ manquants (sans rien écraser).
@@ -186,6 +237,15 @@ struct Config {
     /// Emplacement choisi pour la bibliothèque (sinon : dossier par défaut).
     #[serde(default)]
     bibliotheque: Option<PathBuf>,
+    /// Symboles de départ déjà déposés dans le dossier par défaut.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    proposes: Option<Vec<String>>,
+}
+
+fn save_config(app_dir: &Path, c: &Config) -> std::io::Result<()> {
+    std::fs::create_dir_all(app_dir)?;
+    let json = serde_json::to_string_pretty(c).map_err(std::io::Error::other)?;
+    crate::files::write_atomic(&config_path(app_dir), &json)
 }
 
 fn config_path(app_dir: &Path) -> PathBuf {
@@ -213,13 +273,33 @@ pub fn is_custom(app_dir: &Path) -> bool {
 pub fn set_dir(app_dir: &Path, dir: Option<PathBuf>) -> std::io::Result<()> {
     let mut c = load_config(app_dir);
     c.bibliotheque = dir;
-    std::fs::create_dir_all(app_dir)?;
-    std::fs::write(config_path(app_dir), serde_json::to_string_pretty(&c).map_err(std::io::Error::other)?)
+    save_config(app_dir, &c)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn seed_adds_only_new_symbols_once() {
+        let t = tmp("seed");
+        let app = t.0.join("app");
+        let dir = t.0.join("lib");
+        // Premier lancement : tout.
+        assert_eq!(seed(&app, &dir).unwrap(), STARTER.len());
+        assert_eq!(seed(&app, &dir).unwrap(), 0);
+        // Utilisateur de la 0.8 : bibliothèque existante, pas de liste.
+        std::fs::remove_file(config_path(&app)).unwrap();
+        std::fs::remove_file(dir.join("Son/Micro.svg")).unwrap();
+        for k in ADDED_AFTER_08 {
+            std::fs::remove_file(dir.join(k)).unwrap();
+        }
+        assert_eq!(seed(&app, &dir).unwrap(), ADDED_AFTER_08.len());
+        assert!(!dir.join("Son/Micro.svg").exists(), "un symbole supprimé ne revient pas");
+        // Supprimé après coup : ne revient pas non plus.
+        std::fs::remove_file(dir.join(ADDED_AFTER_08[0])).unwrap();
+        assert_eq!(seed(&app, &dir).unwrap(), 0);
+    }
 
     struct Tmp(PathBuf);
     impl Drop for Tmp {

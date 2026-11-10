@@ -83,7 +83,7 @@ Rien n'est mis en ligne : on transmet les archives par mail, disque partagé ou 
 La bibliothèque est **un simple dossier d'images** (PNG, JPEG ou SVG). Chaque sous-dossier devient une catégorie du panneau ; une image posée à la racine va dans « Sans catégorie ». Le panneau relit le dossier toutes les 2 secondes : une image copiée depuis le Finder ou l'Explorateur apparaît d'elle-même.
 
 - **Ajouter** : menu **Options > Ajouter des images…**, ou sélectionner une image du schéma puis **Options > Ajouter l'image sélectionnée** (une fenêtre propose aussitôt de la renommer). Ou tout simplement copier des fichiers dans le dossier (**Options > Ouvrir le dossier**). Un fichier existant n'est jamais écrasé : le nouveau devient « Nom (2) ».
-- **Emplacement par défaut** : dossier `Bibliothèque` à côté de la session (`~/Library/Application Support/SKEMZ/` sur Mac, `%APPDATA%\SKEMZ\` sur Windows, `~/.local/share/skemz/` sur Linux). Au tout premier lancement, SKEMZ y dépose 16 symboles génériques. Si tu les supprimes, ils ne reviennent pas tout seuls : **Options > Remettre les symboles de départ** les recopie (sans rien écraser).
+- **Emplacement par défaut** : dossier `Bibliothèque` à côté de la session (`~/Library/Application Support/SKEMZ/` sur Mac, `%APPDATA%\SKEMZ\` sur Windows, `~/.local/share/skemz/` sur Linux). Au tout premier lancement, SKEMZ y dépose 19 symboles génériques. Une mise à jour qui apporte de nouveaux symboles les ajoute une seule fois (la 0.9 ajoute Caméra NDI, Mur LED et Routeur). Seulement dans le dossier par défaut : une bibliothèque partagée n'est jamais modifiée d'office, il faut y faire **Remettre les symboles de départ**. Un symbole que tu as supprimé ne revient pas tout seul : **Options > Remettre les symboles de départ** les recopie (sans rien écraser).
 - **Partager avec l'équipe** : **Options > Changer d'emplacement…** et choisir un dossier commun (disque réseau, dossier synchronisé, clé USB). Tout le monde voit alors les mêmes objets. Supprimer ou renommer une vignette agit sur le fichier, donc pour tout le monde : la fenêtre de suppression le rappelle. **Revenir au dossier par défaut** ne supprime rien.
 - **Dans le schéma**, une image posée depuis la bibliothèque est **copiée** dans le fichier `.board`, comme une image importée. Modifier ou supprimer l'objet de la bibliothèque ne change pas les schémas déjà faits, et un `.board` envoyé à un collègue s'ouvre sans sa bibliothèque.
 - **Symboles fournis** : dessins génériques faits pour SKEMZ (mêmes couleurs que le logo), sans marque. Ce ne sont **pas** des représentations d'un ATEM ou d'une caméra précise. Pour des modèles réels, importer ses propres images (photos produit, pictos du fabricant) : vérifier alors que leur licence permet cet usage, surtout si les schémas sortent de la maison.
@@ -106,7 +106,7 @@ grep -rnE "TcpStream|UdpSocket|std::net" src/ || echo "aucun usage réseau"
 
 Pour une preuve à l'exécution : lance l'app, puis dans un Terminal `lsof -i -a -c skemz` ne doit rien afficher.
 
-## Limites connues (version 0.8)
+## Limites connues (version 0.9)
 
 - Un seul utilisateur, pas de collaboration.
 - La mise en forme s'applique au bloc entier : pas de gras sur un seul mot.
@@ -121,7 +121,7 @@ Pour une preuve à l'exécution : lance l'app, puis dans un Terminal `lsof -i -a
 - L'étiquette d'une flèche est toujours au milieu de son tracé.
 - Au-delà de quelques centaines de flèches, le recalcul pendant un déplacement peut ralentir.
 - Double-cliquer un fichier `.board` dans le Finder n'ouvre pas encore l'app : utiliser **Fichier > Ouvrir**.
-- Windows : version jamais exécutée par son auteur (compilée depuis un Mac) ; le `.exe` n'a pas d'icône dans l'Explorateur (seulement dans la fenêtre et la barre des tâches).
+- Windows : testée sous Wine (Linux), jamais sur un vrai PC Windows ; le `.exe` n'a pas d'icône dans l'Explorateur (seulement dans la fenêtre et la barre des tâches).
 - Linux : PC 64 bits x86_64 seulement (pas de version ARM).
 - Bibliothèque : seulement des images. Enregistrer un groupe de formes et de flèches comme objet réutilisable est prévu pour plus tard.
 - Bibliothèque sur un disque réseau lent : la relecture du dossier s'espace d'elle-même (jusqu'à 30 s) pour ne pas figer l'app, une image ajoutée par un collègue peut donc mettre un peu plus de temps à apparaître. Pas de verrou : deux personnes qui renomment le même fichier en même temps, la dernière gagne.

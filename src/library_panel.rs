@@ -46,7 +46,7 @@ impl LibraryState {
         // Symboles de départ, une seule fois, et seulement dans le dossier par
         // défaut : jamais dans un dossier partagé choisi par l'utilisateur.
         if !library::is_custom(&app_dir) {
-            let _ = library::seed_if_new(&dir);
+            let _ = library::seed(&app_dir, &dir);
         }
         let mut s = LibraryState {
             open: false,
@@ -195,7 +195,7 @@ impl SkemzApp {
         }
         self.lib.dir = library::current_dir(&self.lib.app_dir);
         if !library::is_custom(&self.lib.app_dir) {
-            let _ = library::seed_if_new(&self.lib.dir);
+            let _ = library::seed(&self.lib.app_dir, &self.lib.dir);
         }
         self.lib.thumbs.clear();
         self.lib.broken.clear();
