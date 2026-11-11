@@ -3,21 +3,29 @@ SKEMZ pour Windows
 
 SKEMZ dessine des schémas techniques (flux de signal, câblage, régie).
 Tout reste sur votre PC : pas de compte, pas de cloud, aucune connexion réseau.
-Windows 10 ou 11, 64 bits. Aucune installation : c'est un seul fichier.
+Windows 10 ou 11, 64 bits.
 
 
-INSTALLER
----------
-1. Clic droit sur le fichier .zip > « Extraire tout… ».
-2. Ranger le dossier SKEMZ où vous voulez (par exemple dans Documents).
-3. Double-cliquer sur SKEMZ.exe. Pour l'avoir sous la main : clic droit >
-   « Épingler à la barre des tâches » ou « Envoyer vers > Bureau (créer un raccourci) ».
+INSTALLER (sans droits administrateur)
+--------------------------------------
+Double-cliquer sur SKEMZ-…-pour-Windows.exe, puis Suivant > Installer > Fermer.
+SKEMZ s'installe pour vous seul, dans votre profil : pas besoin d'être
+administrateur du PC. Vous obtenez :
+  - SKEMZ dans le menu Démarrer (et sur le bureau si la case est cochée) ;
+  - le double-clic sur un fichier .board qui l'ouvre dans SKEMZ.
+Pour désinstaller : Paramètres > Applications > SKEMZ > Désinstaller.
+Vos schémas et votre bibliothèque ne sont jamais effacés par la désinstallation.
+
+Version portable (sans installation, par exemple sur une clé USB) :
+SKEMZ-…-Windows-portable.zip, clic droit > « Extraire tout… », puis
+double-clic sur SKEMZ.exe.
 
 
 PREMIER LANCEMENT : L'AVERTISSEMENT DE WINDOWS
 ----------------------------------------------
-SKEMZ n'est pas signé numériquement (c'est payant). Windows peut afficher
-« Windows a protégé votre ordinateur ». C'est normal. Pour l'ouvrir :
+SKEMZ n'est pas signé numériquement (c'est payant). En lançant l'installateur,
+Windows peut afficher « Windows a protégé votre ordinateur ». C'est normal. Pour
+continuer :
   1. Cliquer sur « Informations complémentaires ».
   2. Cliquer sur « Exécuter quand même ».
 Cette étape n'est à faire qu'une fois.

@@ -25,24 +25,23 @@ Pour lancer sans créer l'app : `cargo run --release`.
 
 ## Partager avec des collègues (Mac, Windows, Linux)
 
-Depuis ton Mac, une seule commande prépare une version prête à lancer pour chaque système :
+Les versions à distribuer, une par système :
 
-```sh
-./construire-tout.sh            # les trois
-./construire-tout.sh windows    # ou seulement certains : mac, windows, linux
-```
-
-Le premier lancement installe ce qui manque (cibles Rust, `zig` pour compiler vers Windows et Linux) et prend une dizaine de minutes. Le dossier `distribution/` contient ensuite :
-
-| Fichier | Pour | Contenu |
+| Fichier | Pour | Comment |
 |---|---|---|
-| `SKEMZ-x.y.z-mac.zip` | Mac Intel et Apple Silicon, macOS 11+ | `SKEMZ.app` + LISEZ-MOI |
-| `SKEMZ-x.y.z-windows.zip` | Windows 10/11 64 bits | `SKEMZ.exe` (sans installation) + LISEZ-MOI |
-| `SKEMZ-x.y.z-linux.tar.gz` | Ubuntu 20.04+, Debian 10+, Fedora 29+… | binaire, `installer.sh` (menu des applications), LISEZ-MOI |
+| `SKEMZ-x.y.z-pour-Windows.exe` | Windows 10/11 64 bits | Installateur sans droits administrateur : menu Démarrer, bureau, double-clic sur un `.board`, désinstallation dans Paramètres |
+| `SKEMZ-x.y.z-Windows-portable.zip` | Windows, sans installation (clé USB) | `SKEMZ.exe` à lancer tel quel |
+| `SKEMZ-x.y.z-x86_64.AppImage` | Ubuntu 20.04+, Debian 10+, Fedora 29+… (PC x86_64) | Un seul fichier : le rendre exécutable, double-clic |
+| `SKEMZ-x.y.z-Mac.zip` | Mac Intel et Apple Silicon, macOS 11+ | `SKEMZ.app` à glisser dans Applications |
 
-Chaque archive contient un guide en français pour le collègue (sources dans `distribution-guides/`). L'app n'étant pas signée (c'est payant chez Apple et Microsoft), macOS et Windows affichent un avertissement au premier lancement ; le guide explique comment passer outre.
+Chaque paquet contient un guide en français pour le collègue (sources dans `distribution-guides/`). L'app n'étant pas signée (c'est payant chez Apple et Microsoft), macOS et Windows affichent un avertissement au premier lancement ; le guide explique comment passer outre.
 
-Rien n'est mis en ligne : on transmet les archives par mail, disque partagé ou clé USB.
+Rien n'est mis en ligne : on transmet les fichiers par mail, disque partagé ou clé USB.
+
+**Les construire.** Deux chemins :
+
+- **Depuis Linux, les quatre d'un coup** : `./construire-paquets.sh` (prérequis en tête du script : zig, cargo-zigbuild, nsis, windres, llvm, rcodesign, appimagetool). Pour le Mac, il faut un kit `MacOSX*.sdk` (variable `SDKROOT`). Ce kit fait partie de Xcode, dont la licence en réserve l'usage aux Mac : c'est une zone grise, à toi de voir. La version Mac ainsi produite est signée « ad hoc » comme celle faite sur un Mac.
+- **Depuis un Mac** : `./construire-tout.sh` (ou `./construire-tout.sh windows`…) produit des archives `.zip`/`.tar.gz` plus simples (pas d'installateur Windows, pas d'AppImage). Le premier lancement installe les cibles Rust et `zig` et prend une dizaine de minutes.
 
 ## Utilisation
 
@@ -145,8 +144,9 @@ Pour une preuve à l'exécution : lance l'app, puis dans un Terminal `lsof -i -a
 - Sur une ellipse, un bout fixé se place toujours au milieu d'un côté.
 - L'étiquette d'une flèche est toujours au milieu de son tracé.
 - Au-delà de quelques centaines de flèches, le recalcul pendant un déplacement peut ralentir.
-- Double-cliquer un fichier `.board` dans le Finder n'ouvre pas encore l'app : utiliser **Fichier > Ouvrir**.
-- Windows : testée sous Wine (Linux), jamais sur un vrai PC Windows ; le `.exe` n'a pas d'icône dans l'Explorateur (seulement dans la fenêtre et la barre des tâches).
+- Mac : double-cliquer un fichier `.board` dans le Finder n'ouvre pas le schéma : utiliser **Fichier > Ouvrir**. Sous Windows (avec l'installateur), le double-clic fonctionne.
+- Windows : testée sous Wine (Linux), installateur compris, jamais sur un vrai PC Windows.
+- Mac : la version compilée depuis Linux n'a jamais été lancée sur un vrai Mac.
 - Linux : PC 64 bits x86_64 seulement (pas de version ARM).
 - Bibliothèque : seulement des images. Enregistrer un groupe de formes et de flèches comme objet réutilisable est prévu pour plus tard.
 - Bibliothèque sur un disque réseau lent : la relecture du dossier s'espace d'elle-même (jusqu'à 30 s) pour ne pas figer l'app, une image ajoutée par un collègue peut donc mettre un peu plus de temps à apparaître. Pas de verrou : deux personnes qui renomment le même fichier en même temps, la dernière gagne.
@@ -171,6 +171,7 @@ Pour une preuve à l'exécution : lance l'app, puis dans un Terminal `lsof -i -a
 - `src/table_ui.rs` : tableaux à l'écran (dessin, édition des cases, barre).
 - `src/library.rs` : dossier de la bibliothèque (lecture, ajout, renommage, réglages), testé.
 - `src/library_panel.rs` : panneau de la bibliothèque.
+- `paquets/` : installateur Windows (NSIS), AppImage Linux, assemblage de l'app Mac depuis Linux.
 - `assets/bibliotheque/` : sources SVG des symboles de départ.
 
 ## Icône

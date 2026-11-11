@@ -5,17 +5,23 @@ SKEMZ dessine des schémas techniques (flux de signal, câblage, régie).
 Tout reste sur votre machine : pas de compte, pas de cloud, aucune connexion réseau.
 PC 64 bits (x86_64). Fonctionne sur Ubuntu 20.04+, Debian 10+, Fedora 29+,
 Linux Mint 20+, RHEL/Rocky 8+ et équivalents, sous X11 comme sous Wayland.
+Pas pour les PC ARM (Raspberry Pi, certains portables Snapdragon).
 
 
-INSTALLER (sans droits administrateur)
---------------------------------------
-Dans un terminal, dans le dossier où se trouve le fichier reçu :
-  tar xzf SKEMZ-*-linux.tar.gz
-  cd SKEMZ-*-linux
-  ./installer.sh
-SKEMZ apparaît alors dans le menu des applications.
+LANCER (un seul fichier, sans installation ni droits administrateur)
+-------------------------------------------------------------------
+1. Ranger SKEMZ-…-x86_64.AppImage où vous voulez (par exemple ~/Applications).
+2. Le rendre exécutable, une seule fois :
+     clic droit > Propriétés > Permissions > « Autoriser l'exécution »
+   ou dans un terminal : chmod +x SKEMZ-*.AppImage
+3. Double-cliquer dessus.
 
-Sans installer : ./skemz suffit pour le lancer depuis le dossier.
+Pour l'avoir dans le menu des applications : l'outil « Gear Lever » (Flathub) ou
+« AppImageLauncher » le fait d'un clic. Sinon, le lancer depuis son dossier suffit.
+
+Si rien ne se passe et que le terminal parle de FUSE : installer fuse3
+(Ubuntu/Debian : sudo apt install fuse3 ; Fedora : sudo dnf install fuse3), ou
+lancer une fois :  ./SKEMZ-*.AppImage --appimage-extract-and-run
 
 
 BOÎTES DE DIALOGUE OUVRIR / ENREGISTRER

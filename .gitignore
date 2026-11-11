@@ -1,3 +1,6 @@
 /target
 /SKEMZ.app
 /distribution
+/paquets/windows/etape
+/paquets/linux/appimagetool
+/paquets/linux/runtime-x86_64
