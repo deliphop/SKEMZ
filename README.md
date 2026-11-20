@@ -69,6 +69,8 @@ Rien n'est mis en ligne : on transmet les fichiers par mail, disque partagé ou 
 | Aligner / répartir | Avec 2 blocs ou plus sélectionnés, la barre propose : aligner à gauche, au centre, à droite, en haut, au milieu, en bas. Avec 3 ou plus : **répartir** horizontalement ou verticalement (écarts égaux, les blocs des extrémités ne bougent pas) |
 | Redimensionner | Poignée en bas à droite de l'élément sélectionné |
 | Couleur | Pastilles de la barre : s'appliquent à la sélection et aux prochains éléments |
+| Opacité | Menu **Opacité** de la barre au-dessus de la sélection : **fond**, **contour** et **texte** réglables séparément, de 0 à 100 % (pour une image : son opacité). Pratique pour une zone « Régie » ou « Plateau » en fond, texte bien lisible. **Tout opaque** remet à 100 % |
+| Ordre des calques | Menu **Ordre** : **Premier plan** (**Cmd+Maj+]**), **Avancer** (**Cmd+]**), **Reculer** (**Cmd+[**), **Arrière-plan** (**Cmd+Maj+[**). Avancer et reculer passent le bloc au-dessus (ou en dessous) du bloc qu'il chevauche. Déplacer un bloc ne change pas son plan |
 | Déplacer la vue | Défilement deux doigts, **Espace**+glisser, ou clic droit/milieu+glisser |
 | Zoom | Pincer, ou **Cmd**+molette. **Cmd+0** = 100 %, **Cmd+1** = tout voir |
 | Supprimer | **Retour arrière** ou **Suppr** |
@@ -112,6 +114,32 @@ La bibliothèque est **un simple dossier d'images** (PNG, JPEG ou SVG). Chaque s
 - **Dans le schéma**, une image posée depuis la bibliothèque est **copiée** dans le fichier `.board`, comme une image importée. Modifier ou supprimer l'objet de la bibliothèque ne change pas les schémas déjà faits, et un `.board` envoyé à un collègue s'ouvre sans sa bibliothèque.
 - **Symboles fournis** : dessins génériques faits pour SKEMZ (mêmes couleurs que le logo), sans marque. Ce ne sont **pas** des représentations d'un ATEM ou d'une caméra précise. Pour des modèles réels, importer ses propres images (photos produit, pictos du fabricant) : vérifier alors que leur licence permet cet usage, surtout si les schémas sortent de la maison.
 
+## Piloter SKEMZ par un agent (MCP)
+
+SKEMZ contient un serveur MCP : un agent comme **Claude Desktop** peut dessiner un schéma à partir d'une demande en langage courant (« 3 caméras PTZ en SDI vers l'ATEM, sortie vers la matrice, 2 projecteurs »). L'agent pose les symboles de la bibliothèque, trace les flèches avec leurs étiquettes, range le tout, ajoute un tableau, exporte en PDF.
+
+**Confidentialité.** Le serveur lui-même ne touche pas au réseau : il dialogue avec l'agent par un simple canal entre deux programmes (entrée et sortie standard), sans port ouvert. Mais **ce que l'agent lit part chez le fournisseur de son modèle** (Anthropic pour Claude). N'activer le serveur que si c'est acceptable pour les schémas concernés. Il est désactivé tant qu'on ne l'ajoute pas à la configuration de l'agent.
+
+**Brancher Claude Desktop.** Réglages > Développeur > Modifier la configuration, puis ajouter dans `claude_desktop_config.json` (et relancer Claude Desktop) :
+
+```json
+{
+  "mcpServers": {
+    "skemz": {
+      "command": "/Applications/SKEMZ.app/Contents/MacOS/skemz",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+- Windows (installateur) : `"command": "C:\\Users\\<toi>\\AppData\\Local\\Programs\\SKEMZ\\SKEMZ.exe"`.
+- Linux : `"command": "/chemin/vers/SKEMZ-x.y.z-x86_64.AppImage"`.
+
+Ensuite, demander par exemple : « Crée ~/Documents/regie.board et dessine… ». Les chemins sont absolus (ou commencent par `~`). Si le schéma est ouvert dans SKEMZ, l'app le **recharge toute seule** dès qu'il change sur le disque, et **Cmd+Z** annule ce que l'agent a fait. Si tu as des modifications non enregistrées, SKEMZ demande quelle version garder.
+
+**Outils proposés à l'agent** : `schema_creer`, `schema_lire`, `bibliotheque_lister`, `objet_ajouter` (symbole + légende), `bloc_ajouter`, `tableau_ajouter` (formules comprises), `relier` (avec étiquette), `modifier` (texte, couleur, taille, opacité, plan), `supprimer`, `disposer` (rangement automatique dans le sens du signal), `exporter_pdf`. Le serveur n'écrit que des fichiers `.board` et `.pdf`.
+
 ## Où sont mes données ?
 
 - **Tes tableaux** : fichiers `.board` là où tu les enregistres. C'est du JSON lisible, que tu peux sauvegarder, versionner avec git ou ouvrir dans un éditeur de texte. Les images importées sont dedans (en base64) : un fichier se partage seul. Une image de plus de 3000 px est réduite à l'import.
@@ -119,7 +147,7 @@ La bibliothèque est **un simple dossier d'images** (PNG, JPEG ou SVG). Chaque s
 - **La bibliothèque** : un dossier d'images ordinaire (voir plus haut). Son emplacement, s'il a été changé, est noté dans `reglages.json`, à côté de la session.
 - **La session en cours** : `~/Library/Application Support/SKEMZ/session.json`, réécrite quelques secondes après chaque modification et à la fermeture. Au lancement suivant, tu retrouves exactement ton travail, même non enregistré. Au premier lancement, SKEMZ reprend la session laissée par l'ancienne app « Tableau ».
 
-Rien d'autre n'est écrit nulle part, et rien ne sort de la machine.
+Rien d'autre n'est écrit nulle part, et rien ne sort de la machine (sauf ce que tu choisis de montrer à un agent, voir MCP).
 
 ## Vérifier toi-même l'absence de réseau
 
@@ -130,7 +158,7 @@ grep -rnE "TcpStream|UdpSocket|std::net" src/ || echo "aucun usage réseau"
 
 Pour une preuve à l'exécution : lance l'app, puis dans un Terminal `lsof -i -a -c skemz` ne doit rien afficher.
 
-## Limites connues (version 0.10)
+## Limites connues (version 0.11)
 
 - Un seul utilisateur, pas de collaboration.
 - La mise en forme s'applique au bloc entier : pas de gras sur un seul mot.
@@ -153,6 +181,9 @@ Pour une preuve à l'exécution : lance l'app, puis dans un Terminal `lsof -i -a
 - Tableaux : pas de fusion de cases, pas de mise en forme case par case (ni couleur, ni gras sur une seule case), pas de tri, pas de hauteur de ligne réglable à la main.
 - Formules : uniquement les opérations et fonctions listées plus haut (pas de `SI`, pas de texte entre guillemets, pas de référence vers un autre tableau). Coller depuis Excel apporte les **valeurs**, jamais les formules : un total collé ne se recalcule pas.
 - Coller dans une case remplace le contenu des cases visées, formules comprises (comme dans Excel).
+- Ordre des calques : les flèches sont toujours dessinées sous les blocs ; sur une zone de fond, elles en prennent la teinte (baisser l'opacité du fond).
+- Raccourcis Cmd+] / Cmd+[ : sur un clavier suisse romand ou français, les crochets demandent Alt (ou Option) et le raccourci peut ne pas répondre ; le menu **Ordre** marche toujours.
+- MCP : un seul schéma ouvert dans l'app à la fois ; deux agents qui écrivent le même fichier en même temps, le dernier gagne. Le rangement automatique (`disposer`) range les blocs reliés en colonnes et aligne tous les autres (tableau, zone de fond comprise) sur une rangée à la suite : à appeler avant d'ajouter tableau et zones, pas après.
 - L'historique d'annulation garde les 200 dernières étapes et ne survit pas à la fermeture.
 
 ## Structure du code
@@ -169,6 +200,9 @@ Pour une preuve à l'exécution : lance l'app, puis dans un Terminal `lsof -i -a
 - `src/layout.rs` : alignement, répartition et repères, testés.
 - `src/table.rs` : tableaux (grille, formules, lecture des nombres, collage), testé.
 - `src/table_ui.rs` : tableaux à l'écran (dessin, édition des cases, barre).
+- `src/mcp.rs` : serveur MCP (JSON-RPC sur l'entrée/sortie standard), testé.
+- `src/layer_ui.rs`, `src/disk_ui.rs` : menus Opacité et Ordre, rechargement d'un fichier modifié ailleurs.
+- `src/ouverture.rs` : fichiers ouverts depuis le Finder (macOS).
 - `src/library.rs` : dossier de la bibliothèque (lecture, ajout, renommage, réglages), testé.
 - `src/library_panel.rs` : panneau de la bibliothèque.
 - `paquets/` : installateur Windows (NSIS), AppImage Linux, assemblage de l'app Mac depuis Linux.
