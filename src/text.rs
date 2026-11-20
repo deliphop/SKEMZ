@@ -24,11 +24,17 @@ pub fn is_dark(c: [u8; 4]) -> bool {
 }
 
 pub fn text_color(n: &Node) -> Color32 {
-    match n.kind {
+    let c = match n.kind {
         Kind::Text => c32(n.color),
         Kind::Sticky if is_dark(n.color) => Color32::WHITE,
         _ => TEXT_DARK,
-    }
+    };
+    fade(c, n.opacity.text)
+}
+
+/// Couleur rendue plus transparente (`a` de 0 à 1).
+pub fn fade(c: Color32, a: f32) -> Color32 {
+    if a >= 1.0 { c } else { c.gamma_multiply(a.max(0.0)) }
 }
 
 /// Taille d'écran arrondie au demi-point : limite le nombre de tailles
@@ -97,13 +103,16 @@ pub fn cell_align(n: &Node, numeric: bool) -> TextAlign {
 /// Mise en page du texte d'une case, à la taille d'écran `size`.
 pub fn cell_job(n: &Node, text: &str, numeric: bool, error: bool, header: bool, size: f32, wrap: f32) -> LayoutJob {
     let s = &n.style;
-    let color = if error {
-        ERROR_RED
-    } else if header && is_dark(n.color) {
-        Color32::WHITE
-    } else {
-        TEXT_DARK
-    };
+    let color = fade(
+        if error {
+            ERROR_RED
+        } else if header && is_dark(n.color) {
+            Color32::WHITE
+        } else {
+            TEXT_DARK
+        },
+        n.opacity.text,
+    );
     let line = Stroke::new((size / 14.0).max(1.0), color);
     let format = TextFormat {
         font_id: FontId::new(size, s.font.family(s.bold || header, s.italic)),

@@ -1,6 +1,6 @@
 [package]
 name = "skemz"
-version = "0.10.1"
+version = "0.10.2"
 edition = "2024"
 description = "SKEMZ : schémas techniques, tableau blanc local, sans réseau"
 
@@ -20,6 +20,10 @@ usvg = { version = "0.45", default-features = false, features = ["text"] }
 # Boîtes de dialogue natives "Ouvrir / Enregistrer" (AppKit sur macOS).
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 rfd = "0.17"
+
+# macOS : recevoir les fichiers ouverts depuis le Finder (événement Apple).
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
 
 # Linux : fenêtres X11 et Wayland ; boîtes de dialogue via le « portail »
 # du bureau (GNOME, KDE…), sans dépendre de GTK à la compilation.

@@ -97,6 +97,78 @@ pub struct Node {
     /// Contenu des formes de type `Table`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub table: Option<Table>,
+    /// Opacité du fond, du contour et du texte (1 = opaque).
+    /// Absente des fichiers quand tout est opaque ; une version plus
+    /// ancienne de l'app ignore ce champ et affiche le bloc opaque.
+    #[serde(default, skip_serializing_if = "Opacity::is_opaque")]
+    pub opacity: Opacity,
+}
+
+/// Opacité de chaque partie d'un bloc, de 0 (invisible) à 1 (opaque).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Opacity {
+    #[serde(default = "one")]
+    pub fill: f32,
+    #[serde(default = "one")]
+    pub stroke: f32,
+    #[serde(default = "one")]
+    pub text: f32,
+}
+
+fn one() -> f32 {
+    1.0
+}
+
+impl Default for Opacity {
+    fn default() -> Self {
+        Opacity { fill: 1.0, stroke: 1.0, text: 1.0 }
+    }
+}
+
+impl Opacity {
+    pub fn is_opaque(&self) -> bool {
+        *self == Opacity::default()
+    }
+}
+
+/// Partie d'un bloc dont on règle l'opacité.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Fill,
+    Stroke,
+    Text,
+}
+
+impl Opacity {
+    pub fn get(&self, p: Part) -> f32 {
+        match p {
+            Part::Fill => self.fill,
+            Part::Stroke => self.stroke,
+            Part::Text => self.text,
+        }
+    }
+
+    pub fn set(&mut self, p: Part, v: f32) {
+        let v = if v.is_finite() { v.clamp(0.0, 1.0) } else { 1.0 };
+        match p {
+            Part::Fill => self.fill = v,
+            Part::Stroke => self.stroke = v,
+            Part::Text => self.text = v,
+        }
+    }
+}
+
+/// Déplacement dans l'ordre des calques.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Order {
+    /// Tout devant.
+    Front,
+    /// Un cran vers l'avant.
+    Forward,
+    /// Un cran vers l'arrière.
+    Backward,
+    /// Tout derrière.
+    Back,
 }
 
 fn is_default_style(s: &TextStyle) -> bool {
@@ -104,6 +176,16 @@ fn is_default_style(s: &TextStyle) -> bool {
 }
 
 impl Node {
+    /// Parties de ce bloc dont l'opacité a un sens.
+    pub fn parts(&self) -> &'static [Part] {
+        match self.kind {
+            Kind::Rect | Kind::Ellipse | Kind::Table => &[Part::Fill, Part::Stroke, Part::Text],
+            Kind::Sticky => &[Part::Fill, Part::Text],
+            Kind::Text => &[Part::Text],
+            Kind::Image => &[Part::Fill],
+        }
+    }
+
     pub fn font_size(&self) -> f32 {
         self.style.size.unwrap_or(match self.kind {
             Kind::Text => 20.0,
@@ -245,7 +327,7 @@ impl Board {
 
     pub fn add_node(&mut self, kind: Kind, rect: Rect, color: [u8; 4]) -> Id {
         let id = self.alloc_id();
-        self.nodes.push(Node { id, kind, rect, text: String::new(), color, style: TextStyle::default(), image: None, table: None });
+        self.nodes.push(Node { id, kind, rect, text: String::new(), color, style: TextStyle::default(), image: None, table: None, opacity: Opacity::default() });
         id
     }
 
@@ -288,7 +370,7 @@ impl Board {
     pub fn add_table(&mut self, at: Pos2, table: Table, color: [u8; 4]) -> Id {
         let id = self.alloc_id();
         let rect = Rect::from_min_size(at, table.size());
-        self.nodes.push(Node { id, kind: Kind::Table, rect, text: String::new(), color, style: TextStyle::default(), image: None, table: Some(table) });
+        self.nodes.push(Node { id, kind: Kind::Table, rect, text: String::new(), color, style: TextStyle::default(), image: None, table: Some(table), opacity: Opacity::default() });
         id
     }
 
@@ -311,6 +393,57 @@ impl Board {
     }
 
     /// Élément le plus haut sous le point.
+    /// Change la place de `ids` dans l'ordre des calques (le dernier bloc
+    /// de la liste est dessiné devant). Plusieurs blocs gardent leur ordre
+    /// entre eux. Renvoie vrai si quelque chose a bougé.
+    pub fn reorder(&mut self, ids: &[Id], order: Order) -> bool {
+        let before: Vec<Id> = self.nodes.iter().map(|n| n.id).collect();
+        let sel = |n: &Node| ids.contains(&n.id);
+        match order {
+            Order::Front | Order::Back => {
+                let (mut moved, mut rest): (Vec<Node>, Vec<Node>) = std::mem::take(&mut self.nodes).into_iter().partition(sel);
+                self.nodes = if order == Order::Front {
+                    rest.append(&mut moved);
+                    rest
+                } else {
+                    moved.append(&mut rest);
+                    moved
+                };
+            }
+            Order::Forward => {
+                // Du haut vers le bas : chaque bloc choisi passe au-dessus du
+                // premier bloc non choisi qui le recouvre (ou du suivant).
+                for i in (0..self.nodes.len()).rev() {
+                    if !sel(&self.nodes[i]) {
+                        continue;
+                    }
+                    let r = self.nodes[i].rect;
+                    let above = (i + 1..self.nodes.len()).filter(|j| !sel(&self.nodes[*j]));
+                    let target = above.clone().find(|j| self.nodes[*j].rect.intersects(r)).or_else(|| above.clone().next());
+                    if let Some(j) = target {
+                        let n = self.nodes.remove(i);
+                        self.nodes.insert(j, n);
+                    }
+                }
+            }
+            Order::Backward => {
+                for i in 0..self.nodes.len() {
+                    if !sel(&self.nodes[i]) {
+                        continue;
+                    }
+                    let r = self.nodes[i].rect;
+                    let below = (0..i).rev().filter(|j| !sel(&self.nodes[*j]));
+                    let target = below.clone().find(|j| self.nodes[*j].rect.intersects(r)).or_else(|| below.clone().next());
+                    if let Some(j) = target {
+                        let n = self.nodes.remove(i);
+                        self.nodes.insert(j, n);
+                    }
+                }
+            }
+        }
+        self.nodes.iter().map(|n| n.id).ne(before)
+    }
+
     pub fn node_at(&self, p: Pos2) -> Option<Id> {
         self.nodes.iter().rev().find(|n| n.contains(p)).map(|n| n.id)
     }
@@ -446,12 +579,6 @@ impl Board {
         }
     }
 
-    pub fn bring_to_front(&mut self, ids: &[Id]) {
-        let (mut front, back): (Vec<_>, Vec<_>) =
-            std::mem::take(&mut self.nodes).into_iter().partition(|n| ids.contains(&n.id));
-        self.nodes = back;
-        self.nodes.append(&mut front);
-    }
 
     /// Duplique des éléments (et les flèches entre eux), décalés de `offset`.
     /// Renvoie les nouveaux identifiants.
@@ -486,6 +613,8 @@ impl Board {
             copy.text = n.text.clone();
             copy.style = n.style.clone();
             copy.image = n.image.clone();
+            copy.table = n.table.clone();
+            copy.opacity = n.opacity;
             if let Some(key) = &n.image
                 && let Some(asset) = other.assets.get(key)
             {
@@ -677,7 +806,7 @@ mod tests {
         assert_eq!(b.node_at(p(75., 75.)), Some(c));
         assert_eq!(b.node_at(p(10., 10.)), Some(a));
         assert_eq!(b.node_at(p(500., 500.)), None);
-        b.bring_to_front(&[a]);
+        b.reorder(&[a], Order::Front);
         assert_eq!(b.node_at(p(75., 75.)), Some(a));
     }
 
@@ -717,7 +846,7 @@ mod tests {
 
     #[test]
     fn ellipse_clip_lands_on_ellipse() {
-        let n = Node { id: 1, kind: Kind::Ellipse, rect: r(0., 0., 200., 100.), text: String::new(), color: Y, style: TextStyle::default(), image: None, table: None };
+        let n = Node { id: 1, kind: Kind::Ellipse, rect: r(0., 0., 200., 100.), text: String::new(), color: Y, style: TextStyle::default(), image: None, table: None, opacity: Opacity::default() };
         let q = route::clip_to_border(&n, n.rect.center(), p(1000., 400.));
         let d = (q - n.rect.center()) / vec2(100., 50.);
         assert!((d.x * d.x + d.y * d.y - 1.0).abs() < 1e-3);
@@ -947,6 +1076,46 @@ mod tests {
         assert_eq!(n.kind, Kind::Table);
         assert_eq!(n.rect.size(), vec2(200.0, 60.0));
         assert_eq!(n.table.as_ref().unwrap().cells[1][1], "=1+1");
+    }
+
+
+    #[test]
+    fn layer_order() {
+        let mut b = Board::default();
+        let a = b.add_node(Kind::Rect, r(0., 0., 100., 100.), Y);
+        let c = b.add_node(Kind::Rect, r(500., 0., 100., 100.), Y); // ne recouvre rien
+        let d = b.add_node(Kind::Rect, r(50., 50., 100., 100.), Y); // recouvre a
+        let order = |b: &Board| b.nodes.iter().map(|n| n.id).collect::<Vec<_>>();
+        assert!(b.reorder(&[a], Order::Front));
+        assert_eq!(order(&b), vec![c, d, a]);
+        assert!(!b.reorder(&[a], Order::Front), "déjà devant");
+        assert!(b.reorder(&[a], Order::Back));
+        assert_eq!(order(&b), vec![a, c, d]);
+        // Un cran : passe au-dessus du bloc qu'il chevauche (d), pas seulement de c.
+        assert!(b.reorder(&[a], Order::Forward));
+        assert_eq!(order(&b), vec![c, d, a]);
+        assert!(b.reorder(&[a], Order::Backward));
+        assert_eq!(order(&b), vec![c, a, d]);
+        // Plusieurs blocs gardent leur ordre entre eux.
+        b.reorder(&[d, c], Order::Back);
+        assert_eq!(order(&b), vec![c, d, a]);
+        // Le clic désigne le bloc du dessus.
+        assert_eq!(b.node_at(Pos2::new(75., 75.)), Some(a));
+    }
+
+    #[test]
+    fn opacity_saved_only_when_used() {
+        let mut b = Board::default();
+        let a = b.add_node(Kind::Rect, r(0., 0., 100., 100.), Y);
+        assert!(!b.to_json().contains("opacity"));
+        b.node_mut(a).unwrap().opacity.set(Part::Fill, 0.25);
+        let json = b.to_json();
+        assert!(json.contains("opacity"));
+        let back = Board::from_json(&json).unwrap();
+        assert_eq!(back.node(a).unwrap().opacity, Opacity { fill: 0.25, stroke: 1.0, text: 1.0 });
+        // Valeur hors limites ramenée entre 0 et 1.
+        b.node_mut(a).unwrap().opacity.set(Part::Text, 3.0);
+        assert_eq!(b.node(a).unwrap().opacity.text, 1.0);
     }
 
 }

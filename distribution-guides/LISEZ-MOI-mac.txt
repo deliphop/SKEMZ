@@ -12,8 +12,11 @@ INSTALLER
 2. Glisser SKEMZ.app dans le dossier Applications.
 3. Le premier lancement demande une manipulation, une seule fois (ci-dessous).
 
-Pour ouvrir un schéma : lancer SKEMZ, puis Fichier > Ouvrir (Cmd+O). Le double-clic
-sur un fichier .board dans le Finder n'est pas encore pris en charge.
+Ouvrir un schéma : double-clic sur le fichier .board, ou clic droit > Ouvrir avec >
+SKEMZ, ou dans SKEMZ : Fichier > Ouvrir (Cmd+O). Le Finder découvre SKEMZ à son
+premier lancement : lancer l'app une fois avant de double-cliquer un schéma.
+Si un .board s'ouvre encore avec une autre app : clic droit > Lire les informations >
+Ouvrir avec : SKEMZ > « Tout modifier… ».
 
 
 PREMIER LANCEMENT : L'AVERTISSEMENT D'APPLE

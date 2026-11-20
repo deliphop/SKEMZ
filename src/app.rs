@@ -9,12 +9,16 @@ use crate::layout::{self, AlignOp, Axis, Guide};
 use crate::lists::{self, ListKind};
 use crate::route::{self, Side, Who};
 use crate::table;
-use crate::text::{self, TEXT_DARK, c32, darker, is_dark};
+use crate::text::{self, TEXT_DARK, c32, darker, fade, is_dark};
 
 #[path = "library_panel.rs"]
 mod library_panel;
 #[path = "table_ui.rs"]
 mod table_ui;
+#[path = "layer_ui.rs"]
+mod layer_ui;
+#[path = "disk_ui.rs"]
+mod disk_ui;
 use egui::{
     Align, Color32, CornerRadius, CursorIcon, Event, FontId, Key, Modifiers, PointerButton, Pos2, Rect,
     Sense, Shape, Stroke, StrokeKind, TextEdit, Ui, Vec2, pos2, vec2,
@@ -26,7 +30,7 @@ use std::sync::Arc;
 
 // ---------------------------------------------------------------- Couleurs
 
-const PALETTE: [(&str, [u8; 4]); 8] = [
+pub(crate) const PALETTE: [(&str, [u8; 4]); 8] = [
     ("Jaune", [255, 226, 110, 255]),
     ("Orange", [255, 190, 120, 255]),
     ("Rose", [255, 170, 190, 255]),
@@ -41,7 +45,7 @@ const CANVAS_BG: Color32 = Color32::from_rgb(244, 244, 241);
 const GRID_DOT: Color32 = Color32::from_rgb(205, 205, 200);
 /// Nom de la touche "commande" affiché dans l'interface.
 const CMD: &str = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };
-const DEFAULT_TEXT_COLOR: [u8; 4] = [40, 40, 40, 255];
+pub(crate) const DEFAULT_TEXT_COLOR: [u8; 4] = [40, 40, 40, 255];
 /// Poignées « + » : distance au bord et rayon, en pixels écran.
 const PLUS_OFFSET: f32 = 26.0;
 const PLUS_RADIUS: f32 = 10.0;
@@ -152,10 +156,12 @@ enum EdgeHandle {
     Segment(usize),
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Pending {
     New,
     Open,
+    /// Fichier envoyé par le système (Finder, « Ouvrir avec »).
+    OpenPath(PathBuf),
 }
 
 pub struct SkemzApp {
@@ -208,11 +214,16 @@ pub struct SkemzApp {
     focus_cell: bool,
     /// Dernière case active d'un tableau (pour ajouter ou supprimer une ligne).
     table_cursor: Option<(Id, usize, usize)>,
+    /// Empreinte du fichier courant sur le disque (voir disk_ui).
+    disk_stamp: disk_ui::Stamp,
+    last_disk_check: f64,
+    reload_prompt: bool,
 }
 
 impl SkemzApp {
     pub fn new(cc: &eframe::CreationContext<'_>, open: Option<PathBuf>) -> Self {
         cc.egui_ctx.set_theme(egui::Theme::Light);
+        crate::ouverture::set_context(&cc.egui_ctx);
         crate::fonts::install(&cc.egui_ctx);
         let mut app = Self {
             board: Board::default(),
@@ -255,6 +266,9 @@ impl SkemzApp {
             cell: None,
             focus_cell: false,
             table_cursor: None,
+            disk_stamp: None,
+            last_disk_check: f64::NEG_INFINITY,
+            reload_prompt: false,
         };
         match open {
             Some(p) => app.open_path(p),
@@ -264,6 +278,14 @@ impl SkemzApp {
                     app.path = s.path;
                     app.dirty = s.dirty;
                     app.status = "Session précédente restaurée".into();
+                    // Rien de non enregistré : le fichier sur le disque fait foi
+                    // (un agent a pu le modifier pendant que l'app était fermée).
+                    if !app.dirty
+                        && let Some(b) = app.path.as_deref().and_then(|p| files::load(p).ok())
+                    {
+                        app.board = b;
+                    }
+                    app.remember_disk();
                 }
             }
         }
@@ -551,6 +573,7 @@ impl SkemzApp {
                 self.status = format!("Enregistré : {}", file_label(&p));
                 self.path = Some(p);
                 self.dirty = false;
+                self.remember_disk();
                 self.write_session();
             }
             Err(e) => self.status = format!("Échec de l'enregistrement : {e}"),
@@ -572,6 +595,7 @@ impl SkemzApp {
                 self.replace_board(Board::default(), None);
                 self.status = "Nouveau tableau".into();
             }
+            Pending::OpenPath(p) => self.open_path(p),
             Pending::Open => {
                 if self.dialogs_missing() {
                     return;
@@ -604,6 +628,7 @@ impl SkemzApp {
         self.drag = Drag::None;
         self.dirty = false;
         self.cam_ready = false;
+        self.remember_disk();
         self.write_session();
     }
 
@@ -670,6 +695,23 @@ impl SkemzApp {
         });
         if ctx.input_mut(|i| i.consume_key(cmd, Key::L)) {
             self.lib.open = !self.lib.open;
+        }
+        // Ordre des calques : Cmd+] / Cmd+[ (avec Maj : tout devant / tout derrière).
+        let order = ctx.input_mut(|i| {
+            if i.consume_key(cmd_shift, Key::CloseBracket) || i.consume_key(cmd_shift, Key::CloseCurlyBracket) {
+                Some(board::Order::Front)
+            } else if i.consume_key(cmd_shift, Key::OpenBracket) || i.consume_key(cmd_shift, Key::OpenCurlyBracket) {
+                Some(board::Order::Back)
+            } else if i.consume_key(cmd, Key::CloseBracket) {
+                Some(board::Order::Forward)
+            } else if i.consume_key(cmd, Key::OpenBracket) {
+                Some(board::Order::Backward)
+            } else {
+                None
+            }
+        });
+        if let Some(o) = order {
+            self.reorder_selection(o);
         }
         if bold || italic || underline {
             let targets = self.format_targets();
@@ -906,7 +948,7 @@ impl SkemzApp {
     }
 
     fn confirm_dialog(&mut self, ctx: &egui::Context) {
-        let Some(action) = self.pending else { return };
+        let Some(action) = self.pending.clone() else { return };
         let mut choice = None;
         egui::Modal::new(egui::Id::unique("confirmer")).show(ctx, |ui| {
             ui.set_width(340.0);
@@ -1156,8 +1198,9 @@ impl SkemzApp {
                         }
                     }
                     self.selected_edge = None;
+                    // L'ordre des calques ne change pas en déplaçant : une zone
+                    // de fond reste derrière (Cmd+] / Cmd+[ pour le changer).
                     let before = self.board.clone();
-                    self.board.bring_to_front(&self.selection);
                     let origins = self.selection.iter().filter_map(|id| self.board.node(*id).map(|n| (*id, n.rect))).collect();
                     self.drag = Drag::Move { before, start: w, origins };
                 } else {
@@ -1426,20 +1469,23 @@ impl SkemzApp {
             }
             match n.kind {
                 Kind::Sticky => {
-                    painter.rect_filled(sr.translate(vec2(2.0, 4.0) * z), CornerRadius::same(3), Color32::from_black_alpha(28));
-                    painter.rect_filled(sr, CornerRadius::same(3), c32(n.color));
+                    let a = n.opacity.fill;
+                    painter.rect_filled(sr.translate(vec2(2.0, 4.0) * z), CornerRadius::same(3), fade(Color32::from_black_alpha(28), a));
+                    painter.rect_filled(sr, CornerRadius::same(3), fade(c32(n.color), a));
                 }
                 Kind::Rect => {
                     let mut fill = n.color;
                     fill[3] = 90;
-                    painter.rect_filled(sr, CornerRadius::same(6), c32(fill));
-                    painter.rect_stroke(sr, CornerRadius::same(6), Stroke::new((2.0 * z).max(1.0), darker(n.color)), StrokeKind::Inside);
+                    let line = Stroke::new((2.0 * z).max(1.0), fade(darker(n.color), n.opacity.stroke));
+                    painter.rect_filled(sr, CornerRadius::same(6), fade(c32(fill), n.opacity.fill));
+                    painter.rect_stroke(sr, CornerRadius::same(6), line, StrokeKind::Inside);
                 }
                 Kind::Ellipse => {
                     let mut fill = n.color;
                     fill[3] = 90;
-                    painter.add(Shape::ellipse_filled(sr.center(), sr.size() / 2.0, c32(fill)));
-                    painter.add(Shape::ellipse_stroke(sr.center(), sr.size() / 2.0, Stroke::new((2.0 * z).max(1.0), darker(n.color))));
+                    let line = Stroke::new((2.0 * z).max(1.0), fade(darker(n.color), n.opacity.stroke));
+                    painter.add(Shape::ellipse_filled(sr.center(), sr.size() / 2.0, fade(c32(fill), n.opacity.fill)));
+                    painter.add(Shape::ellipse_stroke(sr.center(), sr.size() / 2.0, line));
                 }
                 Kind::Image => self.draw_image(painter, n, sr),
                 Kind::Table => self.draw_table(painter, n, sr),
@@ -1523,7 +1569,7 @@ impl SkemzApp {
         let tex = n.image.as_ref().and_then(|k| self.textures.get(&(k.clone(), self.image_bucket(k, sr, ppp))));
         match tex {
             Some(t) => {
-                painter.image(t.id(), sr, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+                painter.image(t.id(), sr, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), fade(Color32::WHITE, n.opacity.fill));
             }
             None => {
                 painter.rect_filled(sr, CornerRadius::same(4), Color32::from_gray(228));
@@ -2298,10 +2344,12 @@ impl SkemzApp {
         let edge = if targets.is_empty() && self.selection.is_empty() { self.selected_edge } else { None };
         // Plusieurs blocs sélectionnés (hors édition) : boutons d'alignement.
         let multi = self.editing.is_none() && self.selection.len() >= 2;
-        if targets.is_empty() && edge.is_none() && !multi {
+        // Calques et opacité : pour tout bloc, image comprise.
+        let layers = self.layer_targets();
+        if targets.is_empty() && edge.is_none() && !multi && layers.is_empty() {
             return;
         }
-        let framed: Vec<Id> = if multi { self.selection.clone() } else { targets.clone() };
+        let framed: Vec<Id> = if multi || targets.is_empty() { self.selection.clone() } else { targets.clone() };
         let mut bbox = Rect::NOTHING;
         for id in &framed {
             if let Some(n) = self.board.node(*id) {
@@ -2346,6 +2394,12 @@ impl SkemzApp {
                                 ui.separator();
                             }
                             self.text_controls(ui, &targets);
+                        }
+                        if !layers.is_empty() {
+                            if multi || !targets.is_empty() {
+                                ui.separator();
+                            }
+                            self.layer_controls(ui, &layers);
                         }
                     });
                 });
@@ -2746,6 +2800,12 @@ impl eframe::App for SkemzApp {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.now = ctx.input(|i| i.time);
+        // Fichier envoyé par le Finder : un seul schéma à la fois, le dernier.
+        if let Some(p) = crate::ouverture::take().pop() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            self.request(Pending::OpenPath(p));
+        }
+        self.watch_disk(&ctx);
         self.shortcuts(&ctx);
         egui::Panel::top("outils").show(ui, |ui| {
             ui.add_space(4.0);
@@ -2765,6 +2825,7 @@ impl eframe::App for SkemzApp {
         self.export_dialog(&ctx);
         self.library_dialogs(&ctx);
         self.confirm_dialog(&ctx);
+        self.reload_dialog(&ctx);
         self.update_title(&ctx);
         self.autosave(&ctx);
     }

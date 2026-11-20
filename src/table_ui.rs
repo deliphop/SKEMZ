@@ -14,7 +14,7 @@ fn cell_edit_id(node: Id, r: usize, c: usize) -> egui::Id {
 /// Largeur de colonne qui laisse lire `cells` (estimation, police 14).
 fn guess_width(lines: impl Iterator<Item = usize>) -> f32 {
     let chars = lines.max().unwrap_or(0) as f32;
-    (chars * 7.6 + 2.0 * PAD_X + 4.0).clamp(64.0, 280.0)
+    (chars * 8.2 + 2.0 * PAD_X + 8.0).clamp(64.0, 280.0)
 }
 
 impl SkemzApp {
@@ -96,15 +96,16 @@ impl SkemzApp {
         let z = self.cam.zoom;
         let o = sr.min;
         let to_screen = |r: Rect| Rect::from_min_size(o + (r.min - n.rect.min) * z, r.size() * z);
-        painter.rect_filled(sr, CornerRadius::same(3), Color32::WHITE);
+        let (fa, sa) = (n.opacity.fill, n.opacity.stroke);
+        painter.rect_filled(sr, CornerRadius::same(3), fade(Color32::WHITE, fa));
         if t.header {
             let mut fill = n.color;
             fill[3] = 150;
             let hr = to_screen(t.cell_rect(n.rect.min, 0, 0).union(t.cell_rect(n.rect.min, 0, t.n_cols() - 1)));
-            painter.rect_filled(hr, CornerRadius { nw: 3, ne: 3, sw: 0, se: 0 }, c32(fill));
+            painter.rect_filled(hr, CornerRadius { nw: 3, ne: 3, sw: 0, se: 0 }, fade(c32(fill), fa));
         }
         // Grille.
-        let grid = Stroke::new(1.0, Color32::from_gray(200));
+        let grid = Stroke::new(1.0, fade(Color32::from_gray(200), sa));
         let mut x = o.x;
         for w in &t.cols[..t.n_cols() - 1] {
             x += w * z;
@@ -115,7 +116,7 @@ impl SkemzApp {
             y += h * z;
             painter.line_segment([pos2(sr.min.x, y), pos2(sr.max.x, y)], grid);
         }
-        painter.rect_stroke(sr, CornerRadius::same(3), Stroke::new((1.5 * z).max(1.0), darker(n.color)), StrokeKind::Inside);
+        painter.rect_stroke(sr, CornerRadius::same(3), Stroke::new((1.5 * z).max(1.0), fade(darker(n.color), sa)), StrokeKind::Inside);
 
         // Texte des cases.
         let shown = t.evaluate();

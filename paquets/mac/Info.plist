@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Modèle partagé par les scripts qui fabriquent SKEMZ.app :
+     @VERSION@ et @BUILD@ sont remplacés à l'assemblage. -->
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>SKEMZ</string>
+  <key>CFBundleDisplayName</key><string>SKEMZ</string>
+  <key>CFBundleExecutable</key><string>skemz</string>
+  <key>CFBundleIdentifier</key><string>local.skemz</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleIconFile</key><string>SKEMZ</string>
+  <key>CFBundleShortVersionString</key><string>@VERSION@</string>
+  <key>CFBundleVersion</key><string>@BUILD@</string>
+  <key>CFBundleDevelopmentRegion</key><string>fr</string>
+  <key>LSMinimumSystemVersion</key><string>11.0</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.graphics-design</string>
+  <key>NSHighResolutionCapable</key><true/>
+
+  <!-- Le type « schéma SKEMZ » (.board), déclaré par l'app : sans lui,
+       le Finder ne propose pas SKEMZ pour « Ouvrir avec » et macOS
+       refuse les fichiers « au format données ». -->
+  <key>UTExportedTypeDeclarations</key>
+  <array>
+    <dict>
+      <key>UTTypeIdentifier</key><string>local.skemz.board</string>
+      <key>UTTypeDescription</key><string>Schéma SKEMZ</string>
+      <key>UTTypeConformsTo</key>
+      <array><string>public.data</string><string>public.content</string></array>
+      <key>UTTypeIconFile</key><string>SKEMZ</string>
+      <key>UTTypeTagSpecification</key>
+      <dict>
+        <key>public.filename-extension</key><array><string>board</string></array>
+      </dict>
+    </dict>
+  </array>
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key><string>Schéma SKEMZ</string>
+      <key>CFBundleTypeRole</key><string>Editor</string>
+      <key>LSHandlerRank</key><string>Owner</string>
+      <key>CFBundleTypeIconFile</key><string>SKEMZ</string>
+      <key>LSItemContentTypes</key><array><string>local.skemz.board</string></array>
+    </dict>
+  </array>
+</dict>
+</plist>

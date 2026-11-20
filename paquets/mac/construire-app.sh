@@ -15,8 +15,17 @@ TMP=$(mktemp -d)
 # L'éditeur de liens de zig répète certaines bibliothèques système : on
 # nettoie chaque architecture avant de les réunir.
 cp "$ARM" "$TMP/arm64"; cp "$X86" "$TMP/x86_64"
-python3 "$ICI/dedoublonner_dylibs.py" "$TMP/arm64"
-python3 "$ICI/dedoublonner_dylibs.py" "$TMP/x86_64"
+OBJDUMP=${OBJDUMP:-$(command -v llvm-objdump || command -v llvm-objdump-18)}
+for A in arm64 x86_64; do
+  "$OBJDUMP" --macho --bind --lazy-bind --weak-bind "$TMP/$A" | tail -n +2 > "$TMP/$A.avant"
+  python3 "$ICI/dedoublonner_dylibs.py" "$TMP/$A"
+  "$OBJDUMP" --macho --bind --lazy-bind --weak-bind "$TMP/$A" | tail -n +2 > "$TMP/$A.apres"
+  # Garde-fou : chaque symbole doit venir de la même bibliothèque qu'avant.
+  if ! cmp -s "$TMP/$A.avant" "$TMP/$A.apres"; then
+    echo "ERREUR : le nettoyage a changé les liaisons de $A" >&2
+    exit 1
+  fi
+done
 
 APP="$OUT/SKEMZ.app"
 rm -rf "$APP"
@@ -25,26 +34,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 chmod 755 "$APP/Contents/MacOS/skemz"
 cp "$RACINE/assets/icon/SKEMZ.icns" "$APP/Contents/Resources/SKEMZ.icns"
 BUILD=$(echo "$VERSION" | tr -d '.')
-cat > "$APP/Contents/Info.plist" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>CFBundleName</key><string>SKEMZ</string>
-  <key>CFBundleDisplayName</key><string>SKEMZ</string>
-  <key>CFBundleExecutable</key><string>skemz</string>
-  <key>CFBundleIdentifier</key><string>local.skemz</string>
-  <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleIconFile</key><string>SKEMZ</string>
-  <key>CFBundleShortVersionString</key><string>$VERSION</string>
-  <key>CFBundleVersion</key><string>$BUILD</string>
-  <key>CFBundleDevelopmentRegion</key><string>fr</string>
-  <key>LSMinimumSystemVersion</key><string>11.0</string>
-  <key>LSApplicationCategoryType</key><string>public.app-category.graphics-design</string>
-  <key>NSHighResolutionCapable</key><true/>
-</dict>
-</plist>
-PLIST
+sed -e "s/@VERSION@/$VERSION/" -e "s/@BUILD@/$BUILD/" "$ICI/Info.plist" > "$APP/Contents/Info.plist"
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 
 # Signature ad hoc : indispensable pour qu'un Mac Apple Silicon lance l'app.

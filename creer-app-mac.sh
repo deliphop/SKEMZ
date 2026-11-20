@@ -12,24 +12,10 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp target/release/skemz "$APP/Contents/MacOS/skemz"
 cp assets/icon/SKEMZ.icns "$APP/Contents/Resources/SKEMZ.icns"
 
-cat > "$APP/Contents/Info.plist" <<'PLIST'
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>CFBundleName</key><string>SKEMZ</string>
-  <key>CFBundleDisplayName</key><string>SKEMZ</string>
-  <key>CFBundleExecutable</key><string>skemz</string>
-  <key>CFBundleIdentifier</key><string>local.skemz</string>
-  <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleIconFile</key><string>SKEMZ</string>
-  <key>CFBundleShortVersionString</key><string>0.10.0</string>
-  <key>CFBundleVersion</key><string>12</string>
-  <key>LSMinimumSystemVersion</key><string>11.0</string>
-  <key>NSHighResolutionCapable</key><true/>
-</dict>
-</plist>
-PLIST
+VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+BUILD=$(echo "$VERSION" | tr -d '.')
+sed -e "s/@VERSION@/$VERSION/" -e "s/@BUILD@/$BUILD/" paquets/mac/Info.plist > "$APP/Contents/Info.plist"
+codesign --force --sign - "$APP"
 
 # Le Finder garde les icônes en cache : on le prévient que l'app a changé.
 touch "$APP"

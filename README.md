@@ -144,7 +144,7 @@ Pour une preuve à l'exécution : lance l'app, puis dans un Terminal `lsof -i -a
 - Sur une ellipse, un bout fixé se place toujours au milieu d'un côté.
 - L'étiquette d'une flèche est toujours au milieu de son tracé.
 - Au-delà de quelques centaines de flèches, le recalcul pendant un déplacement peut ralentir.
-- Mac : double-cliquer un fichier `.board` dans le Finder n'ouvre pas le schéma : utiliser **Fichier > Ouvrir**. Sous Windows (avec l'installateur), le double-clic fonctionne.
+- Ouvrir un `.board` par double-clic : Windows (avec l'installateur) et Mac (depuis la 0.10.2). Pas sous Linux avec l'AppImage : passer par **Fichier > Ouvrir**.
 - Windows : testée sous Wine (Linux), installateur compris, jamais sur un vrai PC Windows.
 - Mac : la version compilée depuis Linux n'a jamais été lancée sur un vrai Mac.
 - Linux : PC 64 bits x86_64 seulement (pas de version ARM).

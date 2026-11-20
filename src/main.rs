@@ -10,8 +10,10 @@ mod files;
 mod fonts;
 mod images;
 mod layout;
+mod mcp;
 mod library;
 mod lists;
+mod ouverture;
 mod route;
 mod table;
 mod text;
@@ -19,6 +21,11 @@ mod text;
 fn main() -> eframe::Result {
     // Un fichier peut être passé en argument : `skemz mon-plan.board`
     let open = std::env::args_os().nth(1).map(std::path::PathBuf::from);
+    // `skemz mcp` : serveur pour agents (Claude Desktop…), sans fenêtre.
+    if open.as_deref() == Some(std::path::Path::new("mcp")) {
+        mcp::run();
+        return Ok(());
+    }
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -31,5 +38,7 @@ fn main() -> eframe::Result {
             .with_min_inner_size([640.0, 400.0]),
         ..Default::default()
     };
+    // macOS : « Ouvrir avec » et double-clic dans le Finder.
+    ouverture::install();
     eframe::run_native("SKEMZ", options, Box::new(move |cc| Ok(Box::new(app::SkemzApp::new(cc, open)))))
 }

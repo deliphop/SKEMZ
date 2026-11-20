@@ -11,7 +11,7 @@
 
 use crate::board::{Board, End, Id, Kind, Node};
 use crate::route;
-use crate::text::{self, c32, darker, is_dark};
+use crate::text::{self, c32, darker, fade, is_dark};
 use egui::text::LayoutJob;
 use egui::{Color32, FontId, Galley, Pos2, Rect, Vec2, vec2};
 use std::collections::HashSet;
@@ -69,6 +69,16 @@ fn paint(c: Color32) -> String {
         format!("#{r:02x}{g:02x}{b:02x}")
     } else {
         format!("#{r:02x}{g:02x}{b:02x}\" fill-opacity=\"{:.3}", a as f32 / 255.0)
+    }
+}
+
+/// Couleur de trait, avec son opacité si elle n'est pas pleine.
+fn spaint(c: Color32) -> String {
+    let [r, g, b, a] = c.to_srgba_unmultiplied();
+    if a == 255 {
+        format!("#{r:02x}{g:02x}{b:02x}")
+    } else {
+        format!("#{r:02x}{g:02x}{b:02x}\" stroke-opacity=\"{:.3}", a as f32 / 255.0)
     }
 }
 
@@ -284,7 +294,7 @@ fn galley_svg(s: &mut String, g: &Galley, pos: Pos2, color: Color32, f: &FontSpe
                 f.size,
                 if f.bold { 700 } else { 400 },
                 if f.italic { "italic" } else { "normal" },
-                hex(color),
+                paint(color),
                 esc(&text)
             );
         }
@@ -296,8 +306,9 @@ fn node_svg(s: &mut String, board: &Board, n: &Node, index: usize, layout: Layou
     match n.kind {
         Kind::Sticky => {
             let sh = r.translate(vec2(2.0, 4.0));
-            let _ = write!(s, r##"<rect x="{:.2}" y="{:.2}" width="{:.2}" height="{:.2}" rx="3" fill="#000000" fill-opacity="0.11"/>"##, sh.min.x, sh.min.y, sh.width(), sh.height());
-            let _ = write!(s, r#"<rect x="{:.2}" y="{:.2}" width="{:.2}" height="{:.2}" rx="3" fill="{}"/>"#, r.min.x, r.min.y, r.width(), r.height(), paint(c32(n.color)));
+            let a = n.opacity.fill;
+            let _ = write!(s, r##"<rect x="{:.2}" y="{:.2}" width="{:.2}" height="{:.2}" rx="3" fill="#000000" fill-opacity="{:.3}"/>"##, sh.min.x, sh.min.y, sh.width(), sh.height(), 0.11 * a);
+            let _ = write!(s, r#"<rect x="{:.2}" y="{:.2}" width="{:.2}" height="{:.2}" rx="3" fill="{}"/>"#, r.min.x, r.min.y, r.width(), r.height(), paint(fade(c32(n.color), a)));
         }
         Kind::Rect => {
             let mut fill = n.color;
@@ -311,8 +322,8 @@ fn node_svg(s: &mut String, board: &Board, n: &Node, index: usize, layout: Layou
                 i.min.y,
                 i.width(),
                 i.height(),
-                paint(c32(fill)),
-                hex(darker(n.color))
+                paint(fade(c32(fill), n.opacity.fill)),
+                spaint(fade(darker(n.color), n.opacity.stroke))
             );
         }
         Kind::Ellipse => {
@@ -326,19 +337,20 @@ fn node_svg(s: &mut String, board: &Board, n: &Node, index: usize, layout: Layou
                 c.y,
                 r.width() / 2.0,
                 r.height() / 2.0,
-                paint(c32(fill)),
-                hex(darker(n.color))
+                paint(fade(c32(fill), n.opacity.fill)),
+                spaint(fade(darker(n.color), n.opacity.stroke))
             );
         }
         Kind::Image => {
             if let Some(asset) = n.image.as_ref().and_then(|k| board.assets.get(k)) {
                 let _ = write!(
                     s,
-                    r#"<image x="{:.2}" y="{:.2}" width="{:.2}" height="{:.2}" preserveAspectRatio="none" href="data:{};base64,{}"/>"#,
+                    r#"<image x="{:.2}" y="{:.2}" width="{:.2}" height="{:.2}" opacity="{:.3}" preserveAspectRatio="none" href="data:{};base64,{}"/>"#,
                     r.min.x,
                     r.min.y,
                     r.width(),
                     r.height(),
+                    n.opacity.fill,
                     asset.mime,
                     asset.data
                 );
@@ -375,7 +387,9 @@ fn table_svg(s: &mut String, n: &Node, index: usize, layout: Layout) {
     use crate::table::{PAD_X, PAD_Y};
     let Some(t) = &n.table else { return };
     let r = n.rect;
-    let _ = write!(s, r##"<rect x="{:.2}" y="{:.2}" width="{:.2}" height="{:.2}" rx="3" fill="#ffffff"/>"##, r.min.x, r.min.y, r.width(), r.height());
+    let (fa, sa) = (n.opacity.fill, n.opacity.stroke);
+    let grid = spaint(fade(Color32::from_gray(200), sa));
+    let _ = write!(s, r#"<rect x="{:.2}" y="{:.2}" width="{:.2}" height="{:.2}" rx="3" fill="{}"/>"#, r.min.x, r.min.y, r.width(), r.height(), paint(fade(Color32::WHITE, fa)));
     if t.header {
         let mut fill = n.color;
         fill[3] = 150;
@@ -383,7 +397,7 @@ fn table_svg(s: &mut String, n: &Node, index: usize, layout: Layout) {
         let _ = write!(
             s,
             r#"<path d="M {x0:.2} {y1:.2} V {y3:.2} Q {x0:.2} {y0:.2} {x3:.2} {y0:.2} H {x4:.2} Q {x1:.2} {y0:.2} {x1:.2} {y3:.2} V {y1:.2} Z" fill="{}"/>"#,
-            paint(c32(fill)),
+            paint(fade(c32(fill), fa)),
             x0 = r.min.x,
             x1 = r.max.x,
             x3 = r.min.x + 3.0,
@@ -396,12 +410,12 @@ fn table_svg(s: &mut String, n: &Node, index: usize, layout: Layout) {
     let mut x = r.min.x;
     for w in &t.cols[..t.n_cols() - 1] {
         x += w;
-        let _ = write!(s, r##"<line x1="{x:.2}" y1="{:.2}" x2="{x:.2}" y2="{:.2}" stroke="#c8c8c8" stroke-width="1"/>"##, r.min.y, r.max.y);
+        let _ = write!(s, r#"<line x1="{x:.2}" y1="{:.2}" x2="{x:.2}" y2="{:.2}" stroke="{grid}" stroke-width="1"/>"#, r.min.y, r.max.y);
     }
     let mut y = r.min.y;
     for h in &t.rows[..t.n_rows() - 1] {
         y += h;
-        let _ = write!(s, r##"<line x1="{:.2}" y1="{y:.2}" x2="{:.2}" y2="{y:.2}" stroke="#c8c8c8" stroke-width="1"/>"##, r.min.x, r.max.x);
+        let _ = write!(s, r#"<line x1="{:.2}" y1="{y:.2}" x2="{:.2}" y2="{y:.2}" stroke="{grid}" stroke-width="1"/>"#, r.min.x, r.max.x);
     }
     let i = r.shrink(0.75);
     let _ = write!(
@@ -411,7 +425,7 @@ fn table_svg(s: &mut String, n: &Node, index: usize, layout: Layout) {
         i.min.y,
         i.width(),
         i.height(),
-        hex(darker(n.color))
+        spaint(fade(darker(n.color), sa))
     );
     let shown = t.evaluate();
     let size = n.font_size();
@@ -425,13 +439,16 @@ fn table_svg(s: &mut String, n: &Node, index: usize, layout: Layout) {
             let inner = cr.shrink2(vec2(PAD_X, PAD_Y));
             let g = layout(text::cell_job(n, &v.text, v.numeric, v.error, header, size, inner.width()));
             let pos = text::cell_pos(n, v.numeric, inner);
-            let color = if v.error {
-                text::ERROR_RED
-            } else if header && is_dark(n.color) {
-                Color32::WHITE
-            } else {
-                text::TEXT_DARK
-            };
+            let color = fade(
+                if v.error {
+                    text::ERROR_RED
+                } else if header && is_dark(n.color) {
+                    Color32::WHITE
+                } else {
+                    text::TEXT_DARK
+                },
+                n.opacity.text,
+            );
             let mut f = FontSpec::of(n);
             f.bold |= header;
             let _ = write!(
@@ -507,6 +524,25 @@ pub fn to_pdf(board: &Board, selection: &[Id], opts: Options, layout: Layout) ->
     svg_to_pdf(&to_svg(board, selection, opts, layout)?)
 }
 
+/// Exécute `f` avec un contexte egui dont les polices sont prêtes, sans
+/// fenêtre (tests, serveur MCP).
+pub fn with_layout<R>(f: impl FnOnce(Layout) -> R) -> R {
+    let ctx = egui::Context::default();
+    crate::fonts::install(&ctx);
+    let mut out = None;
+    let mut f = Some(f);
+    let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let ctx = ui.ctx().clone();
+        let layout = move |job: LayoutJob| ctx.fonts_mut(|fo| fo.layout_job(job));
+        if let Some(f) = f.take() {
+            out = Some(f(&layout));
+        }
+    });
+    // Pas de carte graphique ici : on jette les textures préparées.
+    output.textures_delta.clear();
+    out.expect("la passe egui a bien été exécutée")
+}
+
 #[cfg(test)]
 pub mod tests {
     use super::*;
@@ -514,23 +550,7 @@ pub mod tests {
     use crate::fonts::FontChoice;
     use egui::pos2;
 
-    /// Exécute `f` avec un contexte egui dont les polices sont prêtes.
-    pub fn with_layout<R>(f: impl FnOnce(Layout) -> R) -> R {
-        let ctx = egui::Context::default();
-        crate::fonts::install(&ctx);
-        let mut out = None;
-        let mut f = Some(f);
-        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            let ctx = ui.ctx().clone();
-            let layout = move |job: LayoutJob| ctx.fonts_mut(|fo| fo.layout_job(job));
-            if let Some(f) = f.take() {
-                out = Some(f(&layout));
-            }
-        });
-        // Pas de carte graphique en test : on jette les textures préparées.
-        output.textures_delta.clear();
-        out.expect("la passe egui a bien été exécutée")
-    }
+    pub use super::with_layout;
 
     fn r(x: f32, y: f32, w: f32, h: f32) -> Rect {
         Rect::from_min_size(pos2(x, y), vec2(w, h))

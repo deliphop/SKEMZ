@@ -1,0 +1,836 @@
+//! Serveur MCP (Model Context Protocol) : un agent (Claude Desktop, par
+//! exemple) dessine des schémas SKEMZ en langage courant.
+//!
+//! Lancement : `skemz mcp`. Le dialogue passe par l'entrée et la sortie
+//! standard (JSON-RPC 2.0, un message par ligne) : aucun port, aucune
+//! connexion réseau. Le serveur lit et écrit des fichiers .board ; si le
+//! schéma est ouvert dans SKEMZ, l'app le recharge d'elle-même.
+//!
+//! Attention : ce que l'agent lit ici part chez le fournisseur de son
+//! modèle. C'est l'utilisateur qui choisit de brancher un agent.
+
+use crate::board::{Board, EdgeStyle, End, Id, Kind, Order, Part, TextAlign};
+use crate::export;
+use crate::files;
+use crate::images;
+use crate::library;
+use crate::route::Side;
+use crate::table::{self, Table};
+use egui::{Pos2, Rect, Vec2, pos2, vec2};
+use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet};
+use std::io::{BufRead, Write};
+use std::path::PathBuf;
+
+const PROTOCOLS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
+/// Écart entre deux blocs posés automatiquement.
+const GAP: f32 = 80.0;
+/// Taille maximale d'un objet de la bibliothèque posé sur le schéma.
+const LIB_MAX: f32 = 240.0;
+const ROW_H: f32 = 30.0;
+
+const INSTRUCTIONS: &str = "SKEMZ dessine des schémas techniques (signal vidéo, son, réseau, régie). \
+Chaque outil travaille sur un fichier .board désigné par son chemin absolu. \
+Pour un schéma : poser les appareils (objet_ajouter pour un symbole de la bibliothèque, bloc_ajouter pour une forme), \
+les relier (relier, avec une étiquette comme « SDI » ou « HDMI »), puis appeler disposer pour une mise en page propre. \
+Ne pas calculer de coordonnées : laisser disposer ranger. Les identifiants renvoyés servent aux outils suivants. \
+Si le fichier est ouvert dans SKEMZ, l'app se met à jour seule et l'utilisateur peut annuler avec Cmd+Z.";
+
+/// Boucle principale : lit des requêtes sur l'entrée standard jusqu'à sa fermeture.
+pub fn run() {
+    let stdin = std::io::stdin();
+    let mut out = std::io::stdout().lock();
+    for line in stdin.lock().lines() {
+        let Ok(line) = line else { break };
+        if line.trim().is_empty() {
+            continue;
+        }
+        if let Some(reply) = handle_line(&line) {
+            let _ = writeln!(out, "{reply}");
+            let _ = out.flush();
+        }
+    }
+}
+
+/// Une ligne reçue → la réponse à écrire (aucune pour une notification).
+pub fn handle_line(line: &str) -> Option<String> {
+    let msg: Value = match serde_json::from_str(line) {
+        Ok(v) => v,
+        Err(e) => return Some(error(Value::Null, -32700, &format!("JSON illisible : {e}")).to_string()),
+    };
+    let id = msg.get("id").cloned();
+    let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
+    let params = msg.get("params").cloned().unwrap_or(Value::Null);
+    let id = id?; // notification : pas de réponse
+    let reply = match method {
+        "initialize" => {
+            let asked = params.get("protocolVersion").and_then(Value::as_str).unwrap_or("");
+            let version = PROTOCOLS.iter().find(|v| **v == asked).copied().unwrap_or(PROTOCOLS[0]);
+            ok(
+                id,
+                json!({
+                    "protocolVersion": version,
+                    "capabilities": {"tools": {}},
+                    "serverInfo": {"name": "skemz", "title": "SKEMZ", "version": env!("CARGO_PKG_VERSION")},
+                    "instructions": INSTRUCTIONS,
+                }),
+            )
+        }
+        "ping" => ok(id, json!({})),
+        "tools/list" => ok(id, json!({"tools": tools()})),
+        "tools/call" => {
+            let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+            let args = params.get("arguments").cloned().unwrap_or(json!({}));
+            let result = match call(name, &args) {
+                Ok(text) => json!({"content": [{"type": "text", "text": text}], "isError": false}),
+                Err(text) => json!({"content": [{"type": "text", "text": text}], "isError": true}),
+            };
+            ok(id, result)
+        }
+        _ => error(id, -32601, &format!("Méthode inconnue : {method}")),
+    };
+    Some(reply.to_string())
+}
+
+fn ok(id: Value, result: Value) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "result": result})
+}
+
+fn error(id: Value, code: i64, message: &str) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
+}
+
+// ---------------------------------------------------------------- Outils
+
+fn tools() -> Value {
+    let fichier = json!({"type": "string", "description": "Chemin absolu du fichier .board (~ accepté pour le dossier personnel)."});
+    let id = json!({"type": "integer", "description": "Identifiant d'un bloc, renvoyé par un autre outil ou par schema_lire."});
+    let placement = json!({
+        "a_cote_de": {"type": "integer", "description": "Poser à côté de ce bloc (place libre trouvée automatiquement)."},
+        "cote": {"type": "string", "enum": ["droite", "gauche", "haut", "bas"], "description": "Côté, avec a_cote_de (défaut : droite)."},
+        "x": {"type": "number", "description": "Position absolue (coin haut gauche), seulement si nécessaire."},
+        "y": {"type": "number"}
+    });
+    let couleur = json!({"type": "string", "enum": ["jaune", "orange", "rose", "violet", "bleu", "vert", "gris", "noir"]});
+    let with = |base: Value, extra: &Value| {
+        let mut b = base;
+        if let (Some(o), Some(e)) = (b.as_object_mut(), extra.as_object()) {
+            for (k, v) in e {
+                o.insert(k.clone(), v.clone());
+            }
+        }
+        b
+    };
+    json!([
+        {
+            "name": "schema_creer",
+            "title": "Créer un schéma",
+            "description": "Crée un fichier .board vide. Refuse d'écraser un fichier existant sauf avec ecraser=true.",
+            "inputSchema": {"type": "object", "properties": {"fichier": fichier, "ecraser": {"type": "boolean"}}, "required": ["fichier"]}
+        },
+        {
+            "name": "schema_lire",
+            "title": "Lire un schéma",
+            "description": "Décrit un schéma : blocs (identifiant, sorte, texte, position, taille, couleur), flèches (de, vers, étiquette) et contenu des tableaux.",
+            "inputSchema": {"type": "object", "properties": {"fichier": fichier}, "required": ["fichier"]},
+            "annotations": {"readOnlyHint": true}
+        },
+        {
+            "name": "bibliotheque_lister",
+            "title": "Objets de la bibliothèque",
+            "description": "Liste les objets de la bibliothèque SKEMZ (symboles d'appareils : caméras, mélangeur, matrice, projecteurs…), par catégorie.",
+            "inputSchema": {"type": "object", "properties": {}},
+            "annotations": {"readOnlyHint": true}
+        },
+        {
+            "name": "objet_ajouter",
+            "title": "Poser un objet de la bibliothèque",
+            "description": "Pose le symbole d'un appareil de la bibliothèque (nom exact ou partiel, voir bibliotheque_lister). legende ajoute un texte sous le symbole (ex. « Caméra 1 »). Renvoie l'identifiant du symbole.",
+            "inputSchema": {"type": "object", "properties": with(json!({"fichier": fichier, "objet": {"type": "string"}, "legende": {"type": "string"}}), &placement), "required": ["fichier", "objet"]}
+        },
+        {
+            "name": "bloc_ajouter",
+            "title": "Ajouter un bloc",
+            "description": "Ajoute un post-it, un rectangle, une ellipse ou un texte. Renvoie son identifiant.",
+            "inputSchema": {"type": "object", "properties": with(json!({
+                "fichier": fichier,
+                "sorte": {"type": "string", "enum": ["postit", "rectangle", "ellipse", "texte"]},
+                "texte": {"type": "string"},
+                "couleur": couleur,
+                "largeur": {"type": "number"},
+                "hauteur": {"type": "number"}
+            }), &placement), "required": ["fichier", "sorte"]}
+        },
+        {
+            "name": "tableau_ajouter",
+            "title": "Ajouter un tableau",
+            "description": "Ajoute un tableau. lignes = liste de lignes, chacune liste de cases (texte). Une case qui commence par = est une formule : =B2*C2, =SOMME(C2:C8), MOYENNE, MIN, MAX, NB ; colonnes en lettres, lignes à partir de 1, en-tête compris.",
+            "inputSchema": {"type": "object", "properties": with(json!({
+                "fichier": fichier,
+                "lignes": {"type": "array", "items": {"type": "array", "items": {"type": "string"}}},
+                "en_tete": {"type": "boolean", "description": "Première ligne en titres (défaut : oui)."},
+                "couleur": couleur
+            }), &placement), "required": ["fichier", "lignes"]}
+        },
+        {
+            "name": "relier",
+            "title": "Relier deux blocs",
+            "description": "Trace une flèche d'un bloc vers un autre ; le tracé évite les autres blocs. etiquette = texte sur la flèche (type de signal, câble…). Renvoie l'identifiant de la flèche.",
+            "inputSchema": {"type": "object", "properties": {"fichier": fichier, "de": id, "vers": id, "etiquette": {"type": "string"}}, "required": ["fichier", "de", "vers"]}
+        },
+        {
+            "name": "modifier",
+            "title": "Modifier un bloc ou une flèche",
+            "description": "Change le texte, la couleur, la position, la taille, l'opacité (0 à 100) ou l'ordre des calques d'un bloc ; pour une flèche, seulement etiquette.",
+            "inputSchema": {"type": "object", "properties": {
+                "fichier": fichier,
+                "id": id,
+                "texte": {"type": "string"},
+                "etiquette": {"type": "string"},
+                "couleur": couleur,
+                "x": {"type": "number"}, "y": {"type": "number"},
+                "largeur": {"type": "number"}, "hauteur": {"type": "number"},
+                "opacite_fond": {"type": "number", "minimum": 0, "maximum": 100},
+                "opacite_contour": {"type": "number", "minimum": 0, "maximum": 100},
+                "opacite_texte": {"type": "number", "minimum": 0, "maximum": 100},
+                "ordre": {"type": "string", "enum": ["premier_plan", "avancer", "reculer", "arriere_plan"]}
+            }, "required": ["fichier", "id"]}
+        },
+        {
+            "name": "supprimer",
+            "title": "Supprimer",
+            "description": "Supprime des blocs (et leurs flèches) ou des flèches.",
+            "inputSchema": {"type": "object", "properties": {"fichier": fichier, "ids": {"type": "array", "items": {"type": "integer"}}}, "required": ["fichier", "ids"]},
+            "annotations": {"destructiveHint": true}
+        },
+        {
+            "name": "disposer",
+            "title": "Ranger le schéma",
+            "description": "Range les blocs reliés en colonnes (sens du signal de gauche à droite) ou en lignes (de haut en bas), sans chevauchement. Les légendes suivent leur symbole. À appeler après avoir posé et relié les blocs.",
+            "inputSchema": {"type": "object", "properties": {"fichier": fichier, "sens": {"type": "string", "enum": ["horizontal", "vertical"]}}, "required": ["fichier"]}
+        },
+        {
+            "name": "exporter_pdf",
+            "title": "Exporter en PDF",
+            "description": "Exporte le schéma en PDF vectoriel.",
+            "inputSchema": {"type": "object", "properties": {
+                "fichier": fichier,
+                "sortie": {"type": "string", "description": "Chemin absolu du PDF à écrire (.pdf)."},
+                "papier": {"type": "string", "enum": ["ajuste", "A4", "A3"]},
+                "orientation": {"type": "string", "enum": ["auto", "portrait", "paysage"]}
+            }, "required": ["fichier", "sortie"]}
+        }
+    ])
+}
+
+fn call(name: &str, a: &Value) -> Result<String, String> {
+    match name {
+        "schema_creer" => schema_creer(a),
+        "schema_lire" => schema_lire(a),
+        "bibliotheque_lister" => bibliotheque_lister(),
+        "objet_ajouter" => edit(a, |b| objet_ajouter(b, a)),
+        "bloc_ajouter" => edit(a, |b| bloc_ajouter(b, a)),
+        "tableau_ajouter" => edit(a, |b| tableau_ajouter(b, a)),
+        "relier" => edit(a, |b| relier(b, a)),
+        "modifier" => edit(a, |b| modifier(b, a)),
+        "supprimer" => edit(a, |b| supprimer(b, a)),
+        "disposer" => edit(a, |b| disposer(b, a)),
+        "exporter_pdf" => exporter_pdf(a),
+        _ => Err(format!("Outil inconnu : {name}")),
+    }
+}
+
+// ---------------------------------------------------------------- Arguments
+
+fn s<'a>(a: &'a Value, k: &str) -> Option<&'a str> {
+    a.get(k).and_then(Value::as_str)
+}
+
+fn f(a: &Value, k: &str) -> Option<f32> {
+    a.get(k).and_then(Value::as_f64).map(|v| v as f32).filter(|v| v.is_finite())
+}
+
+fn id_arg(a: &Value, k: &str) -> Result<Id, String> {
+    a.get(k).and_then(Value::as_u64).ok_or_else(|| format!("« {k} » : identifiant (nombre entier) attendu"))
+}
+
+/// Chemin donné par l'agent : absolu (ou ~), avec l'extension attendue.
+fn path_arg(a: &Value, k: &str, ext: &str) -> Result<PathBuf, String> {
+    let raw = s(a, k).ok_or_else(|| format!("« {k} » manquant"))?;
+    let p = match raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\")) {
+        Some(rest) => files::home().join(rest),
+        None => PathBuf::from(raw),
+    };
+    if !p.is_absolute() {
+        return Err(format!("« {k} » doit être un chemin absolu ({raw})"));
+    }
+    if !p.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext)) {
+        return Err(format!("« {k} » doit finir par .{ext} ({raw})"));
+    }
+    Ok(p)
+}
+
+fn color_arg(a: &Value) -> Result<Option<[u8; 4]>, String> {
+    let Some(name) = s(a, "couleur") else { return Ok(None) };
+    crate::app::PALETTE
+        .iter()
+        .find(|(n, _)| n.eq_ignore_ascii_case(name))
+        .map(|(_, c)| Some(*c))
+        .ok_or_else(|| format!("Couleur inconnue : {name}"))
+}
+
+fn color_name(c: [u8; 4]) -> String {
+    crate::app::PALETTE.iter().find(|(_, p)| *p == c).map(|(n, _)| n.to_lowercase()).unwrap_or_else(|| format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]))
+}
+
+fn kind_name(k: Kind) -> &'static str {
+    match k {
+        Kind::Sticky => "postit",
+        Kind::Rect => "rectangle",
+        Kind::Ellipse => "ellipse",
+        Kind::Text => "texte",
+        Kind::Image => "image",
+        Kind::Table => "tableau",
+    }
+}
+
+// ---------------------------------------------------------------- Fichier
+
+/// Charge le schéma, applique `f`, enregistre si tout s'est bien passé.
+fn edit(a: &Value, f: impl FnOnce(&mut Board) -> Result<String, String>) -> Result<String, String> {
+    let path = path_arg(a, "fichier", "board")?;
+    let mut b = files::load(&path)?;
+    let msg = f(&mut b)?;
+    files::write_atomic(&path, &b.to_json()).map_err(|e| format!("Enregistrement impossible : {e}"))?;
+    Ok(msg)
+}
+
+fn schema_creer(a: &Value) -> Result<String, String> {
+    let path = path_arg(a, "fichier", "board")?;
+    if path.exists() && a.get("ecraser").and_then(Value::as_bool) != Some(true) {
+        return Err(format!("{} existe déjà (ecraser=true pour le remplacer)", path.display()));
+    }
+    files::write_atomic(&path, &Board::default().to_json()).map_err(|e| format!("Création impossible : {e}"))?;
+    Ok(format!("Schéma créé : {}", path.display()))
+}
+
+fn schema_lire(a: &Value) -> Result<String, String> {
+    let path = path_arg(a, "fichier", "board")?;
+    let b = files::load(&path)?;
+    let blocs: Vec<Value> = b
+        .nodes
+        .iter()
+        .map(|n| {
+            let mut v = json!({
+                "id": n.id,
+                "sorte": kind_name(n.kind),
+                "x": n.rect.min.x.round(), "y": n.rect.min.y.round(),
+                "largeur": n.rect.width().round(), "hauteur": n.rect.height().round(),
+            });
+            if !n.text.is_empty() {
+                v["texte"] = json!(n.text);
+            }
+            if n.kind != Kind::Image {
+                v["couleur"] = json!(color_name(n.color));
+            }
+            if let Some(t) = &n.table {
+                v["lignes"] = json!(t.cells);
+                v["valeurs"] = json!(t.evaluate().iter().map(|r| r.iter().map(|c| c.text.clone()).collect::<Vec<_>>()).collect::<Vec<_>>());
+            }
+            if !n.opacity.is_opaque() {
+                v["opacite"] = json!({"fond": (n.opacity.fill * 100.0).round(), "contour": (n.opacity.stroke * 100.0).round(), "texte": (n.opacity.text * 100.0).round()});
+            }
+            v
+        })
+        .collect();
+    let fleches: Vec<Value> = b
+        .edges
+        .iter()
+        .map(|e| {
+            let mut v = json!({"id": e.id, "de": e.from.node_id(), "vers": e.to.node_id()});
+            if !e.label.is_empty() {
+                v["etiquette"] = json!(e.label);
+            }
+            v
+        })
+        .collect();
+    let out = json!({"fichier": path.display().to_string(), "blocs": blocs, "fleches": fleches, "ordre_des_calques": "les derniers blocs de la liste sont devant"});
+    Ok(serde_json::to_string_pretty(&out).unwrap_or_default())
+}
+
+fn library_items() -> (PathBuf, Vec<library::Item>) {
+    let app_dir = files::app_dir();
+    let dir = library::current_dir(&app_dir);
+    // Comme l'app : les symboles de départ arrivent dans le dossier par défaut.
+    if !library::is_custom(&app_dir) {
+        let _ = library::seed(&app_dir, &dir);
+    }
+    let items = library::scan(&dir);
+    (dir, items)
+}
+
+fn bibliotheque_lister() -> Result<String, String> {
+    let (dir, items) = library_items();
+    if items.is_empty() {
+        return Ok(format!("Bibliothèque vide ({})", dir.display()));
+    }
+    let mut by_cat: Vec<(String, Vec<String>)> = Vec::new();
+    for it in items {
+        let cat = if it.category.is_empty() { "Sans catégorie".to_string() } else { it.category.clone() };
+        match by_cat.iter_mut().find(|(c, _)| *c == cat) {
+            Some((_, v)) => v.push(it.name),
+            None => by_cat.push((cat, vec![it.name])),
+        }
+    }
+    let lines: Vec<String> = by_cat.iter().map(|(c, v)| format!("{c} : {}", v.join(", "))).collect();
+    Ok(lines.join("\n"))
+}
+
+// ---------------------------------------------------------------- Placement
+
+fn side_arg(a: &Value) -> Result<Side, String> {
+    Ok(match s(a, "cote").unwrap_or("droite") {
+        "droite" => Side::Right,
+        "gauche" => Side::Left,
+        "haut" => Side::Top,
+        "bas" => Side::Bottom,
+        o => return Err(format!("Côté inconnu : {o}")),
+    })
+}
+
+/// Rectangle d'un nouveau bloc de taille `size` selon les arguments de placement.
+fn place(b: &Board, a: &Value, size: Vec2) -> Result<Rect, String> {
+    if a.get("a_cote_de").is_some() {
+        let id = id_arg(a, "a_cote_de")?;
+        return b.next_slot(id, side_arg(a)?, GAP, size).ok_or_else(|| format!("Bloc {id} introuvable"));
+    }
+    if let (Some(x), Some(y)) = (f(a, "x"), f(a, "y")) {
+        return Ok(Rect::from_min_size(pos2(x, y), size));
+    }
+    // Sans indication : à droite de tout ce qui existe.
+    let bbox = b.nodes.iter().fold(Rect::NOTHING, |r, n| r.union(n.rect));
+    Ok(if bbox.is_finite() { Rect::from_min_size(pos2(bbox.max.x + GAP, bbox.min.y), size) } else { Rect::from_min_size(Pos2::ZERO, size) })
+}
+
+fn objet_ajouter(b: &mut Board, a: &Value) -> Result<String, String> {
+    let want = s(a, "objet").ok_or("« objet » manquant")?.trim().to_lowercase();
+    let (_, items) = library_items();
+    let exact: Vec<&library::Item> = items.iter().filter(|i| i.name.to_lowercase() == want).collect();
+    let partial: Vec<&library::Item> = items.iter().filter(|i| i.name.to_lowercase().contains(&want)).collect();
+    let item = match (exact.as_slice(), partial.as_slice()) {
+        ([one, ..], _) => *one,
+        ([], [one]) => *one,
+        ([], []) => return Err(format!("Aucun objet « {want} » dans la bibliothèque (voir bibliotheque_lister)")),
+        ([], many) => {
+            return Err(format!("Plusieurs objets correspondent à « {want} » : {}", many.iter().map(|i| i.name.as_str()).collect::<Vec<_>>().join(", ")));
+        }
+    };
+    let im = images::import_file(&item.path)?;
+    let size = images::initial_size(im.size, LIB_MAX);
+    let rect = place(b, a, size)?;
+    let key = b.add_asset(&im.bytes, im.mime);
+    let id = b.add_image(key, rect);
+    let mut msg = format!("Objet « {} » posé : id {id}", item.name);
+    if let Some(text) = s(a, "legende").filter(|t| !t.trim().is_empty()) {
+        let w = rect.width().max(160.0);
+        let r = Rect::from_min_size(pos2(rect.center().x - w / 2.0, rect.max.y + 8.0), vec2(w, 30.0));
+        let lid = b.add_node(Kind::Text, r, crate::app::DEFAULT_TEXT_COLOR);
+        let n = b.node_mut(lid).expect("vient d'être créée");
+        n.text = text.to_string();
+        n.style.align = Some(TextAlign::Center);
+        msg.push_str(&format!(", légende id {lid}"));
+    }
+    Ok(msg)
+}
+
+fn bloc_ajouter(b: &mut Board, a: &Value) -> Result<String, String> {
+    let kind = match s(a, "sorte").unwrap_or("rectangle") {
+        "postit" => Kind::Sticky,
+        "rectangle" => Kind::Rect,
+        "ellipse" => Kind::Ellipse,
+        "texte" => Kind::Text,
+        o => return Err(format!("Sorte inconnue : {o}")),
+    };
+    let d = kind.default_size();
+    let size = vec2(f(a, "largeur").unwrap_or(d.x).max(20.0), f(a, "hauteur").unwrap_or(d.y).max(20.0));
+    let rect = place(b, a, size)?;
+    let color = color_arg(a)?.unwrap_or(if kind == Kind::Text { crate::app::DEFAULT_TEXT_COLOR } else { crate::app::PALETTE[0].1 });
+    let id = b.add_node(kind, rect, color);
+    b.node_mut(id).expect("vient d'être créée").text = s(a, "texte").unwrap_or("").to_string();
+    Ok(format!("Bloc {} ajouté : id {id}", kind_name(kind)))
+}
+
+fn tableau_ajouter(b: &mut Board, a: &Value) -> Result<String, String> {
+    let rows = a.get("lignes").and_then(Value::as_array).ok_or("« lignes » : liste de lignes attendue")?;
+    let grid: Vec<Vec<String>> = rows
+        .iter()
+        .map(|r| r.as_array().map(|c| c.iter().map(|v| v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string())).collect()).unwrap_or_default())
+        .collect();
+    if grid.is_empty() || grid.iter().all(|r| r.is_empty()) {
+        return Err("Tableau vide".into());
+    }
+    let mut t = Table::from_grid(grid.clone(), 120.0, ROW_H);
+    // Largeur d'après ce qui s'affiche (le résultat d'une formule, pas la formule).
+    let shown = t.evaluate();
+    for c in 0..t.n_cols() {
+        let chars = shown.iter().filter_map(|r| r.get(c)).map(|v| v.text.lines().map(|l| l.chars().count()).max().unwrap_or(0)).max().unwrap_or(0);
+        t.cols[c] = (chars as f32 * 8.2 + 2.0 * table::PAD_X + 8.0).clamp(64.0, 280.0);
+    }
+    t.header = a.get("en_tete").and_then(Value::as_bool).unwrap_or(true);
+    let rect = place(b, a, t.size())?;
+    let id = b.add_table(rect.min, t, color_arg(a)?.unwrap_or(crate::app::PALETTE[0].1));
+    Ok(format!("Tableau ajouté : id {id} ({} ligne(s))", grid.len()))
+}
+
+fn relier(b: &mut Board, a: &Value) -> Result<String, String> {
+    let (from, to) = (id_arg(a, "de")?, id_arg(a, "vers")?);
+    for id in [from, to] {
+        if b.node(id).is_none() {
+            return Err(format!("Bloc {id} introuvable"));
+        }
+    }
+    if from == to {
+        return Err("Une flèche relie deux blocs différents".into());
+    }
+    let id = b.add_edge(End::Node(from), End::Node(to), crate::app::DEFAULT_TEXT_COLOR, EdgeStyle::Elbow);
+    if let Some(l) = s(a, "etiquette") {
+        b.edge_mut(id).expect("vient d'être créée").label = l.to_string();
+    }
+    Ok(format!("Flèche {from} → {to} : id {id}"))
+}
+
+fn modifier(b: &mut Board, a: &Value) -> Result<String, String> {
+    let id = id_arg(a, "id")?;
+    if b.node(id).is_none() {
+        let e = b.edge_mut(id).ok_or_else(|| format!("Aucun bloc ni flèche {id}"))?;
+        if let Some(l) = s(a, "etiquette").or(s(a, "texte")) {
+            e.label = l.to_string();
+        }
+        return Ok(format!("Flèche {id} modifiée"));
+    }
+    let color = color_arg(a)?;
+    let n = b.node_mut(id).expect("vérifié");
+    if let Some(t) = s(a, "texte") {
+        if n.kind.has_text() {
+            n.text = t.to_string();
+        } else {
+            return Err(format!("Le bloc {id} ({}) n'a pas de texte", kind_name(n.kind)));
+        }
+    }
+    if let Some(c) = color {
+        n.color = c;
+    }
+    let (x, y) = (f(a, "x").unwrap_or(n.rect.min.x), f(a, "y").unwrap_or(n.rect.min.y));
+    let (w, h) = (f(a, "largeur").unwrap_or(n.rect.width()).max(20.0), f(a, "hauteur").unwrap_or(n.rect.height()).max(20.0));
+    n.rect = Rect::from_min_size(pos2(x, y), vec2(w, h));
+    if let Some(t) = &mut n.table {
+        // Un tableau prend la largeur demandée en élargissant ses colonnes.
+        let k = w / t.size().x.max(1.0);
+        for c in &mut t.cols {
+            *c = (*c * k).max(table::MIN_COL);
+        }
+        n.rect = Rect::from_min_size(n.rect.min, t.size());
+    }
+    for (key, part) in [("opacite_fond", Part::Fill), ("opacite_contour", Part::Stroke), ("opacite_texte", Part::Text)] {
+        if let Some(v) = f(a, key) {
+            n.opacity.set(part, v / 100.0);
+        }
+    }
+    if let Some(o) = s(a, "ordre") {
+        let order = match o {
+            "premier_plan" => Order::Front,
+            "avancer" => Order::Forward,
+            "reculer" => Order::Backward,
+            "arriere_plan" => Order::Back,
+            _ => return Err(format!("Ordre inconnu : {o}")),
+        };
+        b.reorder(&[id], order);
+    }
+    Ok(format!("Bloc {id} modifié"))
+}
+
+fn supprimer(b: &mut Board, a: &Value) -> Result<String, String> {
+    let ids: Vec<Id> = a.get("ids").and_then(Value::as_array).map(|v| v.iter().filter_map(Value::as_u64).collect()).unwrap_or_default();
+    if ids.is_empty() {
+        return Err("« ids » : liste d'identifiants attendue".into());
+    }
+    let nodes: Vec<Id> = ids.iter().copied().filter(|id| b.node(*id).is_some()).collect();
+    let edges: Vec<Id> = ids.iter().copied().filter(|id| b.edges.iter().any(|e| e.id == *id)).collect();
+    let missing: Vec<String> = ids.iter().filter(|id| !nodes.contains(id) && !edges.contains(id)).map(|id| id.to_string()).collect();
+    b.delete_nodes(&nodes);
+    for e in &edges {
+        b.delete_edge(*e);
+    }
+    b.gc_assets();
+    let mut msg = format!("{} bloc(s) et {} flèche(s) supprimé(s)", nodes.len(), edges.len());
+    if !missing.is_empty() {
+        msg.push_str(&format!(" ; introuvables : {}", missing.join(", ")));
+    }
+    Ok(msg)
+}
+
+fn exporter_pdf(a: &Value) -> Result<String, String> {
+    let path = path_arg(a, "fichier", "board")?;
+    let out = path_arg(a, "sortie", "pdf")?;
+    let b = files::load(&path)?;
+    let paper = match s(a, "papier").unwrap_or("ajuste") {
+        "A4" | "a4" => export::Paper::A4,
+        "A3" | "a3" => export::Paper::A3,
+        _ => export::Paper::Fit,
+    };
+    let orientation = match s(a, "orientation").unwrap_or("auto") {
+        "portrait" => export::Orientation::Portrait,
+        "paysage" => export::Orientation::Landscape,
+        _ => export::Orientation::Auto,
+    };
+    let opts = export::Options { paper, orientation, ..Default::default() };
+    let pdf = export::with_layout(|l| export::to_pdf(&b, &[], opts, l))?;
+    files::write_bytes_atomic(&out, &pdf).map_err(|e| format!("Écriture du PDF impossible : {e}"))?;
+    Ok(format!("PDF écrit : {} ({} Ko)", out.display(), pdf.len() / 1024))
+}
+
+// ---------------------------------------------------------------- Disposition
+
+/// Range les blocs : colonnes (ou lignes) selon le sens des flèches.
+fn disposer(b: &mut Board, a: &Value) -> Result<String, String> {
+    let vertical = s(a, "sens") == Some("vertical");
+    if b.nodes.is_empty() {
+        return Ok("Schéma vide".into());
+    }
+    // Légendes : un texte posé juste sous une image la suit.
+    let mut legend_of: HashMap<Id, Id> = HashMap::new();
+    for t in b.nodes.iter().filter(|n| n.kind == Kind::Text) {
+        let owner = b.nodes.iter().filter(|n| n.kind == Kind::Image).find(|img| {
+            let dy = t.rect.min.y - img.rect.max.y;
+            (-4.0..=40.0).contains(&dy) && (t.rect.center().x - img.rect.center().x).abs() < img.rect.width().max(t.rect.width()) / 2.0
+        });
+        if let Some(img) = owner {
+            legend_of.insert(t.id, img.id);
+        }
+    }
+    let ids: Vec<Id> = b.nodes.iter().map(|n| n.id).filter(|id| !legend_of.contains_key(id)).collect();
+    let set: HashSet<Id> = ids.iter().copied().collect();
+    let links: Vec<(Id, Id)> = b
+        .edges
+        .iter()
+        .filter_map(|e| Some((e.from.node_id()?, e.to.node_id()?)))
+        .map(|(x, y)| (*legend_of.get(&x).unwrap_or(&x), *legend_of.get(&y).unwrap_or(&y)))
+        .filter(|(x, y)| x != y && set.contains(x) && set.contains(y))
+        .collect();
+    let connected: HashSet<Id> = links.iter().flat_map(|(x, y)| [*x, *y]).collect();
+
+    // Rang = plus long chemin depuis une source ; les flèches qui reviennent
+    // en arrière (boucles) sont ignorées.
+    let mut rank: HashMap<Id, usize> = ids.iter().filter(|i| connected.contains(i)).map(|i| (*i, 0)).collect();
+    for _ in 0..ids.len() {
+        let mut moved = false;
+        for (x, y) in &links {
+            let r = rank[x] + 1;
+            if r > rank[y] && r < ids.len() {
+                rank.insert(*y, r);
+                moved = true;
+            }
+        }
+        if !moved {
+            break;
+        }
+    }
+    let layers_n = rank.values().max().map_or(0, |m| m + 1);
+    let mut layers: Vec<Vec<Id>> = vec![Vec::new(); layers_n];
+    for id in &ids {
+        if let Some(r) = rank.get(id) {
+            layers[*r].push(*id);
+        }
+    }
+    // Ordre dans chaque couche : moyenne de la place des prédécesseurs
+    // (limite les croisements).
+    for l in 1..layers.len() {
+        let prev: HashMap<Id, usize> = layers[l - 1].iter().enumerate().map(|(i, id)| (*id, i)).collect();
+        let key = |id: &Id| {
+            let p: Vec<f32> = links.iter().filter(|(_, y)| y == id).filter_map(|(x, _)| prev.get(x)).map(|i| *i as f32).collect();
+            if p.is_empty() { f32::MAX } else { p.iter().sum::<f32>() / p.len() as f32 }
+        };
+        layers[l].sort_by(|x, y| key(x).total_cmp(&key(y)));
+    }
+
+    // Taille d'un bloc avec sa légende.
+    let footprint = |b: &Board, id: Id| -> Vec2 {
+        let mut r = b.node(id).map(|n| n.rect).unwrap_or(Rect::NOTHING);
+        for (t, owner) in &legend_of {
+            if *owner == id
+                && let Some(n) = b.node(*t)
+            {
+                r = r.union(n.rect);
+            }
+        }
+        r.size()
+    };
+    let origin = b.nodes.iter().fold(Rect::NOTHING, |r, n| r.union(n.rect)).min;
+    let (gap_main, gap_cross) = (120.0, 60.0);
+    let mut targets: HashMap<Id, Pos2> = HashMap::new();
+    // Taille de chaque couche sur l'axe transverse, pour les centrer.
+    let cross = |v: Vec2| if vertical { v.x } else { v.y };
+    let main = |v: Vec2| if vertical { v.y } else { v.x };
+    let spans: Vec<f32> = layers.iter().map(|l| l.iter().map(|id| cross(footprint(b, *id))).sum::<f32>() + gap_cross * l.len().saturating_sub(1) as f32).collect();
+    let tallest = spans.iter().copied().fold(0.0, f32::max);
+    let mut along = 0.0;
+    for (l, layer) in layers.iter().enumerate() {
+        let depth = layer.iter().map(|id| main(footprint(b, *id))).fold(0.0, f32::max);
+        let mut across = (tallest - spans[l]) / 2.0;
+        for id in layer {
+            let fp = footprint(b, *id);
+            // Centré dans la couche sur l'axe principal.
+            let offset_main = along + (depth - main(fp)) / 2.0;
+            let p = if vertical { pos2(origin.x + across, origin.y + offset_main) } else { pos2(origin.x + offset_main, origin.y + across) };
+            targets.insert(*id, p);
+            across += cross(fp) + gap_cross;
+        }
+        along += depth + gap_main;
+    }
+    // Blocs isolés : une rangée après le reste.
+    let lonely: Vec<Id> = ids.iter().copied().filter(|i| !connected.contains(i)).collect();
+    let mut across = 0.0;
+    let base = if layers.is_empty() { 0.0 } else { along + gap_main / 2.0 };
+    for id in &lonely {
+        let fp = footprint(b, *id);
+        let p = if vertical { pos2(origin.x + base, origin.y + across) } else { pos2(origin.x + across, origin.y + base) };
+        targets.insert(*id, p);
+        across += cross(fp) + gap_cross;
+    }
+    // On déplace : la légende suit son symbole, centrée dessous.
+    for (id, p) in &targets {
+        let Some(n) = b.node(*id) else { continue };
+        let fp = footprint(b, *id);
+        let (rect, w) = (n.rect, fp.x);
+        let new_min = pos2(p.x + (w - rect.width()) / 2.0, p.y);
+        let delta = new_min - rect.min;
+        if let Some(n) = b.node_mut(*id) {
+            n.rect = n.rect.translate(delta);
+        }
+        let legends: Vec<Id> = legend_of.iter().filter(|(_, o)| *o == id).map(|(t, _)| *t).collect();
+        for t in legends {
+            if let Some(n) = b.node_mut(t) {
+                n.rect = n.rect.translate(delta);
+            }
+        }
+    }
+    // Les coudes faits à la main n'ont plus de sens après le rangement.
+    for e in &mut b.edges {
+        e.points.clear();
+    }
+    Ok(format!("{} bloc(s) rangé(s) en {} {}", targets.len(), layers_n.max(1), if vertical { "ligne(s)" } else { "colonne(s)" }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("skemz-mcp-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn rpc(id: u64, method: &str, params: Value) -> Value {
+        let line = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}).to_string();
+        serde_json::from_str(&handle_line(&line).expect("réponse")).unwrap()
+    }
+
+    fn tool(name: &str, args: Value) -> (bool, String) {
+        let r = rpc(9, "tools/call", json!({"name": name, "arguments": args}));
+        let res = &r["result"];
+        (res["isError"].as_bool().unwrap(), res["content"][0]["text"].as_str().unwrap().to_string())
+    }
+
+    fn id_in(text: &str) -> Id {
+        text.split("id ").nth(1).and_then(|s| s.split(|c: char| !c.is_ascii_digit()).next()).and_then(|s| s.parse().ok()).expect(text)
+    }
+
+    #[test]
+    fn handshake_and_list() {
+        let r = rpc(1, "initialize", json!({"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}));
+        assert_eq!(r["result"]["protocolVersion"], "2025-03-26");
+        assert_eq!(r["result"]["serverInfo"]["name"], "skemz");
+        assert!(handle_line(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).is_none());
+        let r = rpc(2, "tools/list", json!({}));
+        let names: Vec<&str> = r["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+        assert!(names.contains(&"relier") && names.contains(&"disposer") && names.contains(&"exporter_pdf"));
+        for t in r["result"]["tools"].as_array().unwrap() {
+            assert_eq!(t["inputSchema"]["type"], "object", "{}", t["name"]);
+        }
+        let r = rpc(3, "inconnu", json!({}));
+        assert_eq!(r["error"]["code"], -32601);
+        let r: Value = serde_json::from_str(&handle_line("pas du json").unwrap()).unwrap();
+        assert_eq!(r["error"]["code"], -32700);
+    }
+
+    #[test]
+    fn build_a_schematic() {
+        let d = tmp("schema");
+        let f = d.join("plan.board");
+        let fs = f.to_str().unwrap();
+        assert!(!tool("schema_creer", json!({"fichier": fs})).0);
+        assert!(tool("schema_creer", json!({"fichier": fs})).0, "pas d'écrasement par défaut");
+        let (_, t) = tool("bloc_ajouter", json!({"fichier": fs, "sorte": "rectangle", "texte": "Caméra 1"}));
+        let cam = id_in(&t);
+        let (_, t) = tool("bloc_ajouter", json!({"fichier": fs, "sorte": "rectangle", "texte": "Mélangeur", "couleur": "bleu"}));
+        let mix = id_in(&t);
+        let (_, t) = tool("bloc_ajouter", json!({"fichier": fs, "sorte": "rectangle", "texte": "Projecteur", "a_cote_de": cam, "cote": "bas"}));
+        let proj = id_in(&t);
+        let (err, t) = tool("relier", json!({"fichier": fs, "de": cam, "vers": mix, "etiquette": "SDI"}));
+        assert!(!err, "{t}");
+        assert!(!tool("relier", json!({"fichier": fs, "de": mix, "vers": proj, "etiquette": "HDMI"})).0);
+        assert!(tool("relier", json!({"fichier": fs, "de": mix, "vers": 999})).0);
+        let (err, t) = tool("tableau_ajouter", json!({"fichier": fs, "lignes": [["Appareil", "Prix"], ["Caméra", "1200"], ["Total", "=SOMME(B2:B2)"]]}));
+        assert!(!err, "{t}");
+        let (err, t) = tool("disposer", json!({"fichier": fs}));
+        assert!(!err, "{t}");
+        let b = files::load(&f).unwrap();
+        let x = |id: Id| b.node(id).unwrap().rect.min.x;
+        // Le signal va de gauche à droite.
+        assert!(x(cam) < x(mix) && x(mix) < x(proj), "{} {} {}", x(cam), x(mix), x(proj));
+        // Rien ne se chevauche.
+        for (i, a) in b.nodes.iter().enumerate() {
+            for c in &b.nodes[i + 1..] {
+                assert!(!a.rect.shrink(1.0).intersects(c.rect), "{} chevauche {}", a.id, c.id);
+            }
+        }
+        let (_, t) = tool("schema_lire", json!({"fichier": fs}));
+        assert!(t.contains("Mélangeur") && t.contains("HDMI") && t.contains("\"bleu\"") && t.contains("1200"));
+        let (err, _) = tool("modifier", json!({"fichier": fs, "id": cam, "opacite_fond": 40, "ordre": "arriere_plan"}));
+        assert!(!err);
+        let b = files::load(&f).unwrap();
+        assert_eq!(b.nodes[0].id, cam);
+        assert!((b.node(cam).unwrap().opacity.fill - 0.4).abs() < 1e-6);
+        let (err, t) = tool("supprimer", json!({"fichier": fs, "ids": [proj, 12345]}));
+        assert!(!err && t.contains("12345"), "{t}");
+        let (err, t) = tool("exporter_pdf", json!({"fichier": fs, "sortie": d.join("plan.pdf").to_str().unwrap()}));
+        assert!(!err, "{t}");
+        assert!(std::fs::read(d.join("plan.pdf")).unwrap().starts_with(b"%PDF"));
+    }
+
+    #[test]
+    fn refuses_bad_paths() {
+        assert!(tool("schema_lire", json!({"fichier": "relatif.board"})).0);
+        assert!(tool("schema_creer", json!({"fichier": "/tmp/x.txt"})).0);
+        let d = tmp("ext");
+        let f = d.join("a.board");
+        tool("schema_creer", json!({"fichier": f.to_str().unwrap()}));
+        let (err, t) = tool("exporter_pdf", json!({"fichier": f.to_str().unwrap(), "sortie": d.join("a.board").to_str().unwrap()}));
+        assert!(err && t.contains(".pdf"), "on n'écrit un PDF que dans un .pdf");
+    }
+
+    #[test]
+    fn legend_follows_its_symbol() {
+        let mut b = Board::default();
+        let key = b.add_asset(&images::tests::png_bytes(10, 10), "image/png");
+        let img = b.add_image(key, Rect::from_min_size(pos2(500., 500.), vec2(100., 100.)));
+        let lbl = b.add_node(Kind::Text, Rect::from_min_size(pos2(470., 608.), vec2(160., 30.)), [0, 0, 0, 255]);
+        let other = b.add_node(Kind::Rect, Rect::from_min_size(pos2(0., 0.), vec2(100., 60.)), [0, 0, 0, 255]);
+        b.add_edge(End::Node(other), End::Node(img), [0, 0, 0, 255], EdgeStyle::Elbow);
+        disposer(&mut b, &json!({})).unwrap();
+        let (i, l) = (b.node(img).unwrap().rect, b.node(lbl).unwrap().rect);
+        assert!((l.center().x - i.center().x).abs() < 1.0 && (l.min.y - i.max.y - 8.0).abs() < 1.0, "{i:?} {l:?}");
+    }
+}

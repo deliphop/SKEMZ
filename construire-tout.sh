@@ -56,24 +56,8 @@ if veut mac; then
   lipo -create -output "$APP/Contents/MacOS/skemz" \
     target/aarch64-apple-darwin/release/skemz target/x86_64-apple-darwin/release/skemz
   cp assets/icon/SKEMZ.icns "$APP/Contents/Resources/SKEMZ.icns"
-  cat > "$APP/Contents/Info.plist" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>CFBundleName</key><string>SKEMZ</string>
-  <key>CFBundleDisplayName</key><string>SKEMZ</string>
-  <key>CFBundleExecutable</key><string>skemz</string>
-  <key>CFBundleIdentifier</key><string>local.skemz</string>
-  <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleIconFile</key><string>SKEMZ</string>
-  <key>CFBundleShortVersionString</key><string>$VERSION</string>
-  <key>CFBundleVersion</key><string>$VERSION</string>
-  <key>LSMinimumSystemVersion</key><string>11.0</string>
-  <key>NSHighResolutionCapable</key><true/>
-</dict>
-</plist>
-PLIST
+  BUILD=$(echo "$VERSION" | tr -d '.')
+  sed -e "s/@VERSION@/$VERSION/" -e "s/@BUILD@/$BUILD/" paquets/mac/Info.plist > "$APP/Contents/Info.plist"
   # Signature « ad hoc » : obligatoire pour qu'un Mac Apple Silicon lance l'app.
   # Elle ne remplace pas une signature Apple payante (voir le guide).
   codesign --force --deep --sign - "$APP"
