@@ -66,7 +66,7 @@ SKEMZ peut être piloté par un agent IA qui dessine un schéma à partir d'une
 demande en langage courant. Désactivé tant que vous ne l'ajoutez pas.
 Attention : ce que l'agent lit part chez le fournisseur de son modèle,
 fiches comprises (adresses IP, MAC, numéros de série).
-Dans Claude Desktop : Réglages > Développeur > Modifier la configuration, puis
-dans claude_desktop_config.json :
-  { "mcpServers": { "skemz": { "command": "C:\\Users\\<vous>\\AppData\\Local\\Programs\\SKEMZ\\SKEMZ.exe", "args": ["mcp"] } } }
-et relancer Claude Desktop.
+Installation : double-cliquer sur SKEMZ-x.y.z.mcpb, puis « Installer » dans
+Claude Desktop. Choisir les dossiers où Claude a le droit de travailler
+(par défaut : Documents) ; SKEMZ refuse tout le reste.
+Pour l'éteindre ou le rallumer : Claude > Paramètres > Extensions > SKEMZ.

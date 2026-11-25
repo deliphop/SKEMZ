@@ -25,7 +25,10 @@ fn main() -> eframe::Result {
     let open = std::env::args_os().nth(1).map(std::path::PathBuf::from);
     // `skemz mcp` : serveur pour agents (Claude Desktop…), sans fenêtre.
     if open.as_deref() == Some(std::path::Path::new("mcp")) {
-        mcp::run();
+        // Les arguments suivants (facultatifs) sont les seuls dossiers où
+        // l'agent peut lire et écrire (réglés dans l'extension Claude).
+        let roots = std::env::args_os().skip(2).map(std::path::PathBuf::from).collect();
+        mcp::run(roots);
         return Ok(());
     }
 

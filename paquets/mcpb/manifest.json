@@ -1,0 +1,54 @@
+{
+  "manifest_version": "0.3",
+  "name": "skemz",
+  "display_name": "SKEMZ",
+  "version": "@VERSION@",
+  "description": "Dessiner, lire et exporter des schémas techniques SKEMZ (.board) en langage courant.",
+  "long_description": "Permet à Claude de créer et de modifier des schémas **SKEMZ** : poser des objets de la bibliothèque (caméras, mélangeurs, projecteurs…), les relier, remplir leurs fiches (modèle, IP, prix…), ranger le schéma et l'exporter en PDF avec la liste du matériel, le tableau des connexions et le plan d'adressage IP.\n\nTout se passe sur cet ordinateur : SKEMZ n'ouvre aucune connexion réseau. **Mais ce que Claude lit dans un schéma (noms, adresses IP, numéros de série…) est envoyé au modèle pour qu'il puisse répondre.** Désactiver l'extension pour les schémas confidentiels.\n\nSKEMZ ne travaille que dans les dossiers autorisés ci-dessous. Si le schéma est ouvert dans l'application SKEMZ, il se met à jour tout seul, et Cmd+Z (Ctrl+Z) annule ce que Claude a fait.",
+  "author": {
+    "name": "deliphop"
+  },
+  "icon": "icon.png",
+  "server": {
+    "type": "binary",
+    "entry_point": "server/skemz",
+    "mcp_config": {
+      "command": "${__dirname}/server/skemz",
+      "args": ["mcp", "${user_config.dossiers}"],
+      "env": {},
+      "platform_overrides": {
+        "win32": {
+          "command": "${__dirname}/server/skemz.exe"
+        }
+      }
+    }
+  },
+  "tools": [
+    { "name": "schema_creer", "description": "Créer un schéma vide (.board)" },
+    { "name": "schema_lire", "description": "Lire un schéma : objets, flèches, fiches, alertes réseau" },
+    { "name": "bibliotheque_lister", "description": "Lister les objets de la bibliothèque" },
+    { "name": "objet_ajouter", "description": "Poser un objet de la bibliothèque, avec sa fiche" },
+    { "name": "bloc_ajouter", "description": "Ajouter un rectangle, une zone, un texte ou un post-it" },
+    { "name": "tableau_ajouter", "description": "Ajouter un tableau (formules comprises)" },
+    { "name": "relier", "description": "Relier deux objets par une flèche" },
+    { "name": "fiche_modifier", "description": "Remplir la fiche d'un objet ou d'une flèche" },
+    { "name": "modifier", "description": "Changer texte, couleur, taille, opacité ou plan" },
+    { "name": "supprimer", "description": "Supprimer des blocs ou des flèches" },
+    { "name": "disposer", "description": "Ranger le schéma dans le sens du signal" },
+    { "name": "exporter_pdf", "description": "Exporter en PDF, avec matériel, connexions, plan IP, CSV" }
+  ],
+  "keywords": ["schéma", "audiovisuel", "régie", "câblage", "liste du matériel", "plan IP"],
+  "compatibility": {
+    "platforms": ["darwin", "win32"]
+  },
+  "user_config": {
+    "dossiers": {
+      "type": "directory",
+      "title": "Dossiers autorisés",
+      "description": "Claude ne pourra lire et écrire des schémas que dans ces dossiers (et leurs sous-dossiers).",
+      "multiple": true,
+      "required": true,
+      "default": ["${DOCUMENTS}"]
+    }
+  }
+}

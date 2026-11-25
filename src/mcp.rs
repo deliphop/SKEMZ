@@ -38,7 +38,71 @@ Ne pas calculer de coordonnées : laisser disposer ranger. Les identifiants renv
 Si le fichier est ouvert dans SKEMZ, l'app se met à jour seule et l'utilisateur peut annuler avec Cmd+Z.";
 
 /// Boucle principale : lit des requêtes sur l'entrée standard jusqu'à sa fermeture.
-pub fn run() {
+/// Dossiers où l'agent a le droit de travailler. Absent (aucun argument
+/// après `mcp`) : partout. Présent mais vide (dossiers introuvables) : nulle part.
+static ROOTS: std::sync::OnceLock<Option<Vec<PathBuf>>> = std::sync::OnceLock::new();
+
+/// Dossier réel (liens et « .. » résolus) d'un chemin qui n'existe pas
+/// forcément encore : on remonte jusqu'au premier parent existant.
+fn real(p: &std::path::Path) -> Option<PathBuf> {
+    let mut cur = p.to_path_buf();
+    let mut tail = Vec::new();
+    loop {
+        if let Ok(c) = cur.canonicalize() {
+            return Some(tail.into_iter().rev().fold(c, |acc, part| acc.join(part)));
+        }
+        tail.push(cur.file_name()?.to_owned());
+        cur = cur.parent()?.to_path_buf();
+    }
+}
+
+fn set_roots(roots: Vec<PathBuf>) {
+    if roots.is_empty() {
+        let _ = ROOTS.set(None);
+        return;
+    }
+    let roots = roots
+        .into_iter()
+        .filter(|r| !r.as_os_str().is_empty())
+        .filter_map(|r| {
+            let r = match r.to_str().and_then(|s| s.strip_prefix("~/")) {
+                Some(rest) => files::home().join(rest),
+                None => r,
+            };
+            r.canonicalize().ok()
+        })
+        .collect();
+    let _ = ROOTS.set(Some(roots));
+}
+
+fn allowed(p: &std::path::Path) -> Result<(), String> {
+    match ROOTS.get() {
+        Some(Some(roots)) => inside(roots, p),
+        _ => Ok(()),
+    }
+}
+
+fn inside(roots: &[PathBuf], p: &std::path::Path) -> Result<(), String> {
+    if roots.is_empty() {
+        return Err("Aucun des dossiers autorisés n'existe. Pour en choisir, Claude > Paramètres > Extensions > SKEMZ.".into());
+    }
+    if p.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+        return Err("Les chemins avec « .. » sont refusés.".into());
+    }
+    let r = real(p).ok_or_else(|| format!("Chemin invalide : {}", p.display()))?;
+    if roots.iter().any(|root| r.starts_with(root)) {
+        Ok(())
+    } else {
+        let list: Vec<String> = roots.iter().map(|r| r.display().to_string()).collect();
+        Err(format!(
+            "SKEMZ n'autorise l'agent que dans : {}. Pour changer, Claude > Paramètres > Extensions > SKEMZ.",
+            list.join(", ")
+        ))
+    }
+}
+
+pub fn run(roots: Vec<PathBuf>) {
+    set_roots(roots);
     let stdin = std::io::stdin();
     let mut out = std::io::stdout().lock();
     for line in stdin.lock().lines() {
@@ -285,6 +349,7 @@ fn path_arg(a: &Value, k: &str, ext: &str) -> Result<PathBuf, String> {
     if !p.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext)) {
         return Err(format!("« {k} » doit finir par .{ext} ({raw})"));
     }
+    allowed(&p)?;
     Ok(p)
 }
 
@@ -964,5 +1029,23 @@ mod tests {
         let svg = export::with_layout(|l| export::to_svg(&b, &[], export::Options::default(), l)).unwrap();
         assert!(svg.contains(">AW-UE150 1</text>") && svg.contains(">IP 10.0.0.5</text>"), "{svg}");
         assert!(svg.contains("NDI · Cat6A"), "{svg}");
+    }
+
+    #[test]
+    fn agent_stays_in_allowed_folders() {
+        let d = tmp("racines");
+        let ok = d.join("autorise");
+        std::fs::create_dir_all(&ok).unwrap();
+        let roots = vec![ok.canonicalize().unwrap()];
+        assert!(inside(&roots, &ok.join("plan.board")).is_ok());
+        assert!(inside(&roots, &ok.join("sous/dossier/neuf.board")).is_ok(), "dossier pas encore créé");
+        assert!(inside(&roots, &d.join("ailleurs.board")).unwrap_err().contains("Extensions"));
+        assert!(inside(&roots, &ok.join("../ailleurs.board")).is_err(), "pas de sortie par ..");
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&d, ok.join("lien")).unwrap();
+            assert!(inside(&roots, &ok.join("lien/ailleurs.board")).is_err(), "pas de sortie par un lien");
+        }
+        assert!(inside(&[], &d.join("x.board")).is_err(), "dossiers réglés mais introuvables : rien");
     }
 }

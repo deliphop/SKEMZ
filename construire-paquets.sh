@@ -49,4 +49,8 @@ if veut mac; then
   rm -f "$DIST/SKEMZ-$VERSION-Mac.zip"
   (cd "$T" && zip -qry "$DIST/SKEMZ-$VERSION-Mac.zip" SKEMZ.app LISEZ-MOI.txt); rm -rf "$T"
 fi
+# Extension Claude Desktop (Mac + Windows dans un seul fichier).
+if [ -f "$DIST/SKEMZ-$VERSION-Mac.zip" ] && [ -f target/x86_64-pc-windows-gnu/release/skemz.exe ] && command -v mcpb >/dev/null; then
+  paquets/mcpb/construire-mcpb.sh "$DIST/SKEMZ-$VERSION-Mac.zip" target/x86_64-pc-windows-gnu/release/skemz.exe "$VERSION" "$DIST/SKEMZ-$VERSION.mcpb"
+fi
 ls -l "$DIST"

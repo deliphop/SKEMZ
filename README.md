@@ -146,25 +146,29 @@ La bibliothèque est **un simple dossier d'images** (PNG, JPEG ou SVG). Chaque s
 
 SKEMZ contient un serveur MCP : un agent comme **Claude Desktop** peut dessiner un schéma à partir d'une demande en langage courant (« 3 caméras PTZ en SDI vers l'ATEM, sortie vers la matrice, 2 projecteurs »). L'agent pose les symboles de la bibliothèque, trace les flèches avec leurs étiquettes, range le tout, ajoute un tableau, exporte en PDF.
 
-**Confidentialité.** Le serveur lui-même ne touche pas au réseau : il dialogue avec l'agent par un simple canal entre deux programmes (entrée et sortie standard), sans port ouvert. Mais **ce que l'agent lit part chez le fournisseur de son modèle** (Anthropic pour Claude). N'activer le serveur que si c'est acceptable pour les schémas concernés. Il est désactivé tant qu'on ne l'ajoute pas à la configuration de l'agent.
+**Confidentialité.** Le serveur lui-même ne touche pas au réseau : il dialogue avec l'agent par un simple canal entre deux programmes (entrée et sortie standard), sans port ouvert. Mais **ce que l'agent lit part chez le fournisseur de son modèle** (Anthropic pour Claude), fiches comprises. N'activer le serveur que si c'est acceptable pour les schémas concernés.
 
-**Brancher Claude Desktop.** Réglages > Développeur > Modifier la configuration, puis ajouter dans `claude_desktop_config.json` (et relancer Claude Desktop) :
+**Brancher Claude Desktop (Mac, Windows) : l'extension.** Double-cliquer sur `SKEMZ-x.y.z.mcpb` (ou le glisser sur la fenêtre de Claude, ou Paramètres > Extensions > Paramètres avancés > Installer une extension), puis **Installer**. Claude demande alors les **dossiers autorisés** (par défaut : Documents) : SKEMZ refuse de lire ou d'écrire un schéma ailleurs, même si l'agent le demande (les liens et les `..` ne permettent pas d'en sortir). L'extension s'allume et s'éteint d'un interrupteur dans Paramètres > Extensions ; les dossiers s'y changent aussi. L'extension contient sa propre copie de SKEMZ : la réinstaller à chaque nouvelle version.
+
+**À la main (Linux, ou sans extension).** Ajouter dans `claude_desktop_config.json` (Paramètres > Développeur > Modifier la configuration), **à l'intérieur** de `"mcpServers"` s'il existe déjà, puis relancer Claude Desktop :
 
 ```json
 {
   "mcpServers": {
     "skemz": {
       "command": "/Applications/SKEMZ.app/Contents/MacOS/skemz",
-      "args": ["mcp"]
+      "args": ["mcp", "/Users/toi/Documents/Schemas"]
     }
   }
 }
 ```
 
+Les chemins après `"mcp"` sont les dossiers autorisés ; sans eux, l'agent peut écrire partout où l'utilisateur le peut.
+
 - Windows (installateur) : `"command": "C:\\Users\\<toi>\\AppData\\Local\\Programs\\SKEMZ\\SKEMZ.exe"`.
 - Linux : `"command": "/chemin/vers/SKEMZ-x.y.z-x86_64.AppImage"`.
 
-Ensuite, demander par exemple : « Crée ~/Documents/regie.board et dessine… ». Les chemins sont absolus (ou commencent par `~`). Si le schéma est ouvert dans SKEMZ, l'app le **recharge toute seule** dès qu'il change sur le disque, et **Cmd+Z** annule ce que l'agent a fait. Si tu as des modifications non enregistrées, SKEMZ demande quelle version garder.
+Ensuite, demander par exemple : « Crée ~/Documents/regie.board et dessine… ». Les chemins sont absolus (ou commencent par `~`) et doivent être dans un dossier autorisé. Si le schéma est ouvert dans SKEMZ, l'app le **recharge toute seule** dès qu'il change sur le disque, et **Cmd+Z** annule ce que l'agent a fait. Si tu as des modifications non enregistrées, SKEMZ demande quelle version garder.
 
 **Outils proposés à l'agent** : `schema_creer`, `schema_lire` (fiches et alertes réseau comprises), `bibliotheque_lister`, `objet_ajouter` (symbole avec sa fiche ; `legende` = nom), `bloc_ajouter`, `tableau_ajouter` (formules comprises), `relier` (avec étiquette), `fiche_modifier` (fiche d'un objet ou d'une flèche, mêmes contrôles que la fenêtre), `modifier` (texte, couleur, taille, opacité, plan), `supprimer`, `disposer` (rangement automatique dans le sens du signal), `exporter_pdf` (avec liste du matériel, connexions, plan d'adressage, CSV). Le serveur n'écrit que des fichiers `.board`, `.pdf` et les `.csv` à côté du PDF.
 
