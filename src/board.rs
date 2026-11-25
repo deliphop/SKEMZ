@@ -102,6 +102,9 @@ pub struct Node {
     /// ancienne de l'app ignore ce champ et affiche le bloc opaque.
     #[serde(default, skip_serializing_if = "Opacity::is_opaque")]
     pub opacity: Opacity,
+    /// Fiche de l'objet (nom, modèle, réseau…), absente si jamais remplie.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fiche: Option<crate::fiche::Fiche>,
 }
 
 /// Opacité de chaque partie d'un bloc, de 0 (invisible) à 1 (opaque).
@@ -297,6 +300,9 @@ pub struct Edge {
     /// Texte affiché au milieu de la flèche.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub label: String,
+    /// Fiche de câblage (ports, câble, longueur, repère).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fiche: Option<crate::fiche::Fiche>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -327,7 +333,7 @@ impl Board {
 
     pub fn add_node(&mut self, kind: Kind, rect: Rect, color: [u8; 4]) -> Id {
         let id = self.alloc_id();
-        self.nodes.push(Node { id, kind, rect, text: String::new(), color, style: TextStyle::default(), image: None, table: None, opacity: Opacity::default() });
+        self.nodes.push(Node { id, kind, rect, text: String::new(), color, style: TextStyle::default(), image: None, table: None, opacity: Opacity::default(), fiche: None });
         id
     }
 
@@ -370,7 +376,7 @@ impl Board {
     pub fn add_table(&mut self, at: Pos2, table: Table, color: [u8; 4]) -> Id {
         let id = self.alloc_id();
         let rect = Rect::from_min_size(at, table.size());
-        self.nodes.push(Node { id, kind: Kind::Table, rect, text: String::new(), color, style: TextStyle::default(), image: None, table: Some(table), opacity: Opacity::default() });
+        self.nodes.push(Node { id, kind: Kind::Table, rect, text: String::new(), color, style: TextStyle::default(), image: None, table: Some(table), opacity: Opacity::default(), fiche: None });
         id
     }
 
@@ -380,7 +386,7 @@ impl Board {
 
     pub fn add_edge(&mut self, from: End, to: End, color: [u8; 4], style: EdgeStyle) -> Id {
         let id = self.alloc_id();
-        self.edges.push(Edge { id, from, to, color, style, points: Vec::new(), label: String::new() });
+        self.edges.push(Edge { id, from, to, color, style, points: Vec::new(), label: String::new(), fiche: None });
         id
     }
 
@@ -599,8 +605,11 @@ impl Board {
             let copy = self.edge_mut(id).expect("vient d'être créée");
             copy.points = e.points.iter().map(|p| *p + offset).collect();
             copy.label = e.label;
+            copy.fiche = e.fiche;
         }
-        ids.iter().filter_map(|id| map.get(id).copied()).collect()
+        let new: Vec<Id> = ids.iter().filter_map(|id| map.get(id).copied()).collect();
+        crate::fiche::renumber(self, &new);
+        new
     }
 
     /// Copie les formes d'un autre tableau, décalées de `offset`, avec les
@@ -615,6 +624,7 @@ impl Board {
             copy.image = n.image.clone();
             copy.table = n.table.clone();
             copy.opacity = n.opacity;
+            copy.fiche = n.fiche.clone();
             if let Some(key) = &n.image
                 && let Some(asset) = other.assets.get(key)
             {
@@ -628,8 +638,11 @@ impl Board {
             let copy = self.edge_mut(id).expect("vient d'être créée");
             copy.points = e.points.iter().map(|p| *p + offset).collect();
             copy.label = e.label.clone();
+            copy.fiche = e.fiche.clone();
         }
-        other.nodes.iter().map(|n| map[&n.id]).collect()
+        let new: Vec<Id> = other.nodes.iter().map(|n| map[&n.id]).collect();
+        crate::fiche::renumber(self, &new);
+        new
     }
 
     /// Même contenu visible (ignore le compteur interne d'identifiants).
@@ -846,7 +859,7 @@ mod tests {
 
     #[test]
     fn ellipse_clip_lands_on_ellipse() {
-        let n = Node { id: 1, kind: Kind::Ellipse, rect: r(0., 0., 200., 100.), text: String::new(), color: Y, style: TextStyle::default(), image: None, table: None, opacity: Opacity::default() };
+        let n = Node { id: 1, kind: Kind::Ellipse, rect: r(0., 0., 200., 100.), text: String::new(), color: Y, style: TextStyle::default(), image: None, table: None, opacity: Opacity::default(), fiche: None };
         let q = route::clip_to_border(&n, n.rect.center(), p(1000., 400.));
         let d = (q - n.rect.center()) / vec2(100., 50.);
         assert!((d.x * d.x + d.y * d.y - 1.0).abs() < 1e-3);

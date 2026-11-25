@@ -15,6 +15,8 @@ use crate::text::{self, TEXT_DARK, c32, darker, fade, is_dark};
 mod library_panel;
 #[path = "table_ui.rs"]
 mod table_ui;
+#[path = "fiche_ui.rs"]
+mod fiche_ui;
 #[path = "layer_ui.rs"]
 mod layer_ui;
 #[path = "disk_ui.rs"]
@@ -218,6 +220,7 @@ pub struct SkemzApp {
     disk_stamp: disk_ui::Stamp,
     last_disk_check: f64,
     reload_prompt: bool,
+    fiche_edit: Option<fiche_ui::FicheEdit>,
 }
 
 impl SkemzApp {
@@ -269,6 +272,7 @@ impl SkemzApp {
             disk_stamp: None,
             last_disk_check: f64::NEG_INFINITY,
             reload_prompt: false,
+            fiche_edit: None,
         };
         match open {
             Some(p) => app.open_path(p),
@@ -670,7 +674,7 @@ impl SkemzApp {
     // ------------------------------------------------------------ Clavier
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
-        if self.pending.is_some() || self.export_open {
+        if self.pending.is_some() || self.export_open || self.fiche_edit.is_some() {
             return;
         }
         let cmd = Modifiers::COMMAND;
@@ -1421,6 +1425,11 @@ impl SkemzApp {
             return;
         }
         if let Some(id) = self.board.node_at(w) {
+            // Un objet (image) : sa fiche.
+            if self.board.node(id).is_some_and(|n| n.kind == Kind::Image) {
+                self.open_fiche(fiche_ui::FicheTarget::Node(id));
+                return;
+            }
             if !self.board.node(id).is_some_and(|n| n.kind.has_text()) {
                 return;
             }
@@ -1428,7 +1437,7 @@ impl SkemzApp {
                 self.start_editing(id);
             }
         } else if let Some((e, _)) = self.edge_near(w, 8.0 / self.cam.zoom, None) {
-            self.start_label_edit(e);
+            self.open_fiche(fiche_ui::FicheTarget::Edge(e));
         } else if self.tool == Tool::Select {
             let size = Kind::Text.default_size();
             self.create_node(Kind::Text, Rect::from_min_size(w - vec2(10.0, size.y / 2.0), size));
@@ -1491,6 +1500,7 @@ impl SkemzApp {
                 Kind::Table => self.draw_table(painter, n, sr),
                 Kind::Text => {}
             }
+            self.draw_fiche_lines(painter, origin, n);
             if !n.kind.has_text() {
                 continue;
             }
@@ -1657,13 +1667,14 @@ impl SkemzApp {
         }
         // Étiquettes par-dessus les lignes : un fond couleur canvas « coupe » la ligne.
         for e in &self.board.edges {
-            if e.label.is_empty() || self.editing_label == Some(e.id) {
+            let label = crate::fiche::edge_text(e);
+            if label.is_empty() || self.editing_label == Some(e.id) {
                 continue;
             }
             let Some(path) = self.routes.1.get(&e.id) else { continue };
             let at = self.cam.to_screen(origin, route::point_at(path, 0.5));
             let color = if is_dark(e.color) { c32(e.color) } else { darker(e.color) };
-            let g = painter.layout_no_wrap(e.label.clone(), FontId::proportional(self.label_size()), color);
+            let g = painter.layout_no_wrap(label, FontId::proportional(self.label_size()), color);
             let r = Rect::from_center_size(at, g.size());
             painter.rect_filled(r.expand2(vec2(6.0, 2.0) * z.max(0.5)), CornerRadius::same(3), CANVAS_BG);
             painter.galley(r.min, g, color);
@@ -1772,7 +1783,9 @@ impl SkemzApp {
         }
         let keep = self.hover.filter(|id| {
             self.board.node(*id).is_some_and(|n| {
-                self.cam.rect_to_screen(origin, n.rect).expand(PLUS_OFFSET + PLUS_RADIUS + 8.0).contains(sp)
+                let mut r = self.cam.rect_to_screen(origin, n.rect).expand(PLUS_OFFSET + PLUS_RADIUS + 8.0);
+                r.max.y += crate::fiche::lines_height(n) * self.cam.zoom;
+                r.contains(sp)
             })
         });
         self.hover = keep;
@@ -1782,7 +1795,15 @@ impl SkemzApp {
         let Some(id) = self.hover else { return Vec::new() };
         let Some(n) = self.board.node(id) else { return Vec::new() };
         let sr = self.cam.rect_to_screen(origin, n.rect);
-        Side::ALL.iter().map(|s| (id, *s, s.anchor(sr) + s.normal() * PLUS_OFFSET)).collect()
+        // Le « + » du bas passe sous les lignes de la fiche.
+        let below = crate::fiche::lines_height(n) * self.cam.zoom;
+        Side::ALL
+            .iter()
+            .map(|s| {
+                let extra = if *s == Side::Bottom { below } else { 0.0 };
+                (id, *s, s.anchor(sr) + s.normal() * (PLUS_OFFSET + extra))
+            })
+            .collect()
     }
 
     fn plus_hit(&self, origin: Pos2, sp: Pos2) -> Option<(Id, Side)> {
@@ -2337,7 +2358,7 @@ impl SkemzApp {
 
     /// Barre flottante au-dessus de la sélection : texte ou flèche.
     fn format_bar(&mut self, ctx: &egui::Context, canvas: Rect) {
-        if self.tool != Tool::Select || !matches!(self.drag, Drag::None) || self.pending.is_some() || self.export_open {
+        if self.tool != Tool::Select || !matches!(self.drag, Drag::None) || self.pending.is_some() || self.export_open || self.fiche_edit.is_some() {
             return;
         }
         let targets = self.format_targets();
@@ -2400,6 +2421,16 @@ impl SkemzApp {
                                 ui.separator();
                             }
                             self.layer_controls(ui, &layers);
+                        }
+                        if let [id] = self.selection[..]
+                            && self.editing.is_none()
+                            && self.fiche_capable(id)
+                        {
+                            ui.separator();
+                            let tip = if self.board.node(id).is_some_and(|n| n.kind == Kind::Image) { "Nom, modèle, réseau… (ou double-clic)" } else { "Nom, modèle, réseau…" };
+                            if ui.button("Fiche…").on_hover_text(tip).clicked() {
+                                self.open_fiche(fiche_ui::FicheTarget::Node(id));
+                            }
                         }
                     });
                 });
@@ -2511,8 +2542,11 @@ impl SkemzApp {
             }
         }
         ui.separator();
-        if ui.button("Étiquette").on_hover_text("Ou double-clic sur la flèche").clicked() {
+        if ui.button("Étiquette").on_hover_text("Écrire sur la flèche").clicked() {
             self.start_label_edit(eid);
+        }
+        if ui.button("Fiche…").on_hover_text("Ports, câble, longueur, repère (ou double-clic sur la flèche)").clicked() {
+            self.open_fiche(fiche_ui::FicheTarget::Edge(eid));
         }
     }
 
@@ -2554,6 +2588,17 @@ impl SkemzApp {
             ui.add_enabled_ui(n_sel > 0, |ui| {
                 ui.radio_value(&mut o.only_selection, true, format!("Sélection seulement ({n_sel} élément(s) et leurs flèches)"));
             });
+            ui.add_space(4.0);
+            ui.strong("Pages en plus (d'après les fiches)");
+            ui.checkbox(&mut o.bom, "Liste du matériel (quantités, prix)");
+            ui.checkbox(&mut o.connections, "Tableau des connexions");
+            ui.checkbox(&mut o.ip_plan, "Plan d'adressage IP");
+            ui.add_enabled_ui(o.any_report(), |ui| {
+                ui.checkbox(&mut o.csv, "Aussi en CSV pour Excel, à côté du PDF");
+            });
+            if o.ip_plan {
+                ui.label(egui::RichText::new("Le plan d'adressage révèle le réseau : à ne transmettre qu'aux bonnes personnes.").small().weak());
+            }
             ui.add_space(10.0);
             ui.horizontal(|ui| {
                 if ui.button("Exporter…").clicked() {
@@ -2574,7 +2619,8 @@ impl SkemzApp {
 
     fn export_pdf(&mut self, ctx: &egui::Context) {
         let layout = |job: LayoutJob| ctx.fonts_mut(|f| f.layout_job(job));
-        let pdf = match export::to_pdf(&self.board, &self.selection, self.export_opts, &layout) {
+        let doc = self.file_name();
+        let pdf = match export::to_pdf(&self.board, &self.selection, self.export_opts, &doc, &layout) {
             Ok(p) => p,
             Err(e) => {
                 self.status = e;
@@ -2591,6 +2637,19 @@ impl SkemzApp {
                 Ok(()) => format!("PDF exporté : {}", file_label(&path)),
                 Err(e) => format!("Échec de l'export : {e}"),
             };
+            let o = self.export_opts;
+            if o.csv && o.any_report() {
+                let mut written = 0;
+                for (p, text) in export::csv_files(&path, &export::reports(&self.board, &self.selection, o)) {
+                    match files::write_bytes_atomic(&p, text.as_bytes()) {
+                        Ok(()) => written += 1,
+                        Err(e) => self.status = format!("Échec de l'écriture de {} : {e}", file_label(&p)),
+                    }
+                }
+                if written > 0 {
+                    self.status.push_str(&format!(" + {written} fichier(s) CSV"));
+                }
+            }
         }
     }
 
@@ -2823,6 +2882,7 @@ impl eframe::App for SkemzApp {
         });
         self.format_bar(&ctx, canvas.inner);
         self.export_dialog(&ctx);
+        self.fiche_dialog(&ctx);
         self.library_dialogs(&ctx);
         self.confirm_dialog(&ctx);
         self.reload_dialog(&ctx);

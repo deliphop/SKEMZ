@@ -63,7 +63,8 @@ Rien n'est mis en ligne : on transmet les fichiers par mail, disque partagé ou 
 | Déplacer un bout de flèche | Sélectionner la flèche, glisser le rond à son départ ou à sa pointe. Lâché **près d'un bord** : fixé à cet endroit précis (aimant au milieu du côté). Lâché **au centre d'une forme** : côté automatique. Lâché **sur une autre flèche** : embranchement. Lâché **dans le vide** : bout libre |
 | Ajuster le tracé | Glisser les petites poignées au milieu des segments : le couloir se décale, des coudes s'ajoutent si besoin. **Route auto** dans la barre revient au tracé automatique |
 | Embranchement | Outil flèche (ou **Option**+glisser) en partant d'une flèche existante. La branche garde la couleur de sa mère ; un point marque la jonction |
-| Étiquette de flèche | Double-clic sur la flèche (ou **Entrée** quand elle est sélectionnée). **Entrée** ou **Échap** pour terminer |
+| Étiquette de flèche | **Entrée** quand elle est sélectionnée, ou bouton **Étiquette**. **Entrée** ou **Échap** pour terminer |
+| Fiche d'un objet ou d'une flèche | Double-clic sur le symbole ou sur la flèche (voir « Fiches ») |
 | Sélection multiple | **Maj**+clic, ou glisser dans le vide (lasso) |
 | Repères | En déplaçant un bloc, il se cale sur les bords et centres des autres (lignes roses) et sur des **écarts égaux** (écart affiché en rose) : entre deux blocs, ou pour prolonger une série régulière. Le redimensionnement se cale aussi. **Cmd** maintenu : déplacement libre |
 | Aligner / répartir | Avec 2 blocs ou plus sélectionnés, la barre propose : aligner à gauche, au centre, à droite, en haut, au milieu, en bas. Avec 3 ou plus : **répartir** horizontalement ou verticalement (écarts égaux, les blocs des extrémités ne bougent pas) |
@@ -104,6 +105,33 @@ Les nombres se lisent comme on les écrit : `1'200.50`, `1 200,50`, `CHF 300.–
 
 Ajouter ou supprimer une ligne ou une colonne met les formules à jour, comme Excel. En plus : une ligne ajoutée juste sous la dernière ligne d'une somme placée plus bas entre dans la somme (le cas « ajouter un appareil au-dessus du total »).
 
+## Fiches des objets et des flèches
+
+**Double-clic sur un objet** (un symbole de la bibliothèque ou une image) : sa **fiche** s'ouvre. Pour un rectangle, une ellipse ou un post-it, le double-clic édite le texte ; la fiche est dans la barre au-dessus du bloc (**Fiche…**).
+
+| Champ | Remarque |
+|---|---|
+| Nom | Facultatif. Vide : « Modèle N », par exemple « Caméra PTZ 2 ». Le numéro commence à 1 pour chaque modèle, il est donné à la pose puis ne bouge plus (supprimer la caméra 2 ne renumérote pas la 3). Une copie reçoit le numéro libre suivant. |
+| Fabricant, Modèle | Le modèle est pré-rempli avec le nom du symbole. Le changer (« AW-UE150 ») change le nom par défaut. |
+| Emplacement | Régie, plateau cour… |
+| Adresse IP, Masque, Passerelle, DNS, VLAN, Adresse MAC | Contrôlés à la saisie : IPv4, masque `255.255.255.0` ou `/24`, plusieurs DNS séparés par des virgules, MAC `00:1A:2B:3C:4D:5E`. La fiche signale une **IP déjà utilisée** par un autre objet et une **passerelle hors du réseau**. |
+| N° de série, Prix (CHF), Notes | Le prix est un prix unitaire, écrit comme on veut (`1'250`, `1250.50`). |
+
+Chaque champ a sa coche **Sur le schéma** : les champs cochés s'affichent sous l'objet, à l'écran et dans le PDF (le nom en gras). Par défaut, seul le nom est coché. Un objet posé depuis la bibliothèque reçoit sa fiche tout de suite ; un objet posé avant la 0.12 n'en a pas tant qu'on ne l'ouvre pas.
+
+**Double-clic sur une flèche** : sa fiche, avec l'étiquette, le port de départ, le port d'arrivée, le câble, la longueur, le repère et des notes. Les champs cochés s'ajoutent à l'étiquette sur la flèche : `SDI 12G · → IN 2 · 40 m`. Le bouton **Étiquette** de la barre écrit toujours directement sur la flèche.
+
+**Export PDF, pages en plus** (Fichier > Exporter en PDF, cases à cocher) :
+
+- **Liste du matériel** : regroupée par fabricant et modèle, avec quantité, noms, emplacements, prix unitaire et total. Les images sans fiche ne sont pas comptées, et la page dit combien il y en a.
+- **Tableau des connexions** : une ligne par flèche (repère, de, port, vers, port, signal, câble, longueur). Une flèche en embranchement part de la source de sa flèche mère.
+- **Plan d'adressage IP** : les objets qui ont une donnée réseau, triés par adresse ; en rouge, ceux qui ont un problème (IP en double, passerelle hors réseau).
+- **CSV pour Excel** : les mêmes tableaux dans des fichiers à côté du PDF (`schema-materiel.csv`, `schema-connexions.csv`, `schema-adresses-ip.csv`). Séparateur `;`, UTF-8 : Excel les ouvre directement avec les accents. Les prix y sont écrits sans apostrophe (`1250`) pour qu'Excel les reconnaisse comme des nombres.
+
+Ces pages sont en A4 paysage, à la suite du schéma, numérotées. Avec **Sélection seulement**, les tableaux ne reprennent que la sélection.
+
+**Le plan d'adressage révèle l'architecture du réseau.** Le PDF et les CSV ne quittent la machine que si tu les envoies, mais un fichier `.board` contient aussi ces fiches : le partager, c'est partager les adresses.
+
 ## Bibliothèque d'objets
 
 La bibliothèque est **un simple dossier d'images** (PNG, JPEG ou SVG). Chaque sous-dossier devient une catégorie du panneau ; une image posée à la racine va dans « Sans catégorie ». Le panneau relit le dossier toutes les 2 secondes : une image copiée depuis le Finder ou l'Explorateur apparaît d'elle-même.
@@ -138,12 +166,14 @@ SKEMZ contient un serveur MCP : un agent comme **Claude Desktop** peut dessiner 
 
 Ensuite, demander par exemple : « Crée ~/Documents/regie.board et dessine… ». Les chemins sont absolus (ou commencent par `~`). Si le schéma est ouvert dans SKEMZ, l'app le **recharge toute seule** dès qu'il change sur le disque, et **Cmd+Z** annule ce que l'agent a fait. Si tu as des modifications non enregistrées, SKEMZ demande quelle version garder.
 
-**Outils proposés à l'agent** : `schema_creer`, `schema_lire`, `bibliotheque_lister`, `objet_ajouter` (symbole + légende), `bloc_ajouter`, `tableau_ajouter` (formules comprises), `relier` (avec étiquette), `modifier` (texte, couleur, taille, opacité, plan), `supprimer`, `disposer` (rangement automatique dans le sens du signal), `exporter_pdf`. Le serveur n'écrit que des fichiers `.board` et `.pdf`.
+**Outils proposés à l'agent** : `schema_creer`, `schema_lire` (fiches et alertes réseau comprises), `bibliotheque_lister`, `objet_ajouter` (symbole avec sa fiche ; `legende` = nom), `bloc_ajouter`, `tableau_ajouter` (formules comprises), `relier` (avec étiquette), `fiche_modifier` (fiche d'un objet ou d'une flèche, mêmes contrôles que la fenêtre), `modifier` (texte, couleur, taille, opacité, plan), `supprimer`, `disposer` (rangement automatique dans le sens du signal), `exporter_pdf` (avec liste du matériel, connexions, plan d'adressage, CSV). Le serveur n'écrit que des fichiers `.board`, `.pdf` et les `.csv` à côté du PDF.
+
+**Attention aux fiches** : un agent qui lit un schéma lit aussi ses adresses IP, MAC et numéros de série, et les envoie au fournisseur du modèle. Ne pas brancher l'agent sur des schémas dont le plan d'adressage est confidentiel.
 
 ## Où sont mes données ?
 
 - **Tes tableaux** : fichiers `.board` là où tu les enregistres. C'est du JSON lisible, que tu peux sauvegarder, versionner avec git ou ouvrir dans un éditeur de texte. Les images importées sont dedans (en base64) : un fichier se partage seul. Une image de plus de 3000 px est réduite à l'import.
-- **Compatibilité** : un fichier sans image ni texte mis en forme reste au format 1, lisible par la version 0.3. Avec ces nouveautés, il passe au format 2, que la 0.3 refusera d'ouvrir. Un fichier qui contient un tableau passe au format 3 : les versions avant la 0.10 refusent de l'ouvrir (avec un message clair). Mettre à jour tous les postes de l'équipe en même temps.
+- **Compatibilité** : un fichier sans image ni texte mis en forme reste au format 1, lisible par la version 0.3. Avec ces nouveautés, il passe au format 2, que la 0.3 refusera d'ouvrir. Un fichier qui contient un tableau passe au format 3 : les versions avant la 0.10 refusent de l'ouvrir (avec un message clair). Les fiches (0.12) et l'opacité (0.11) ne changent pas le format : une version plus ancienne ouvre le fichier mais **ne les voit pas, et les perd si elle enregistre**. Mettre à jour tous les postes de l'équipe en même temps.
 - **La bibliothèque** : un dossier d'images ordinaire (voir plus haut). Son emplacement, s'il a été changé, est noté dans `reglages.json`, à côté de la session.
 - **La session en cours** : `~/Library/Application Support/SKEMZ/session.json`, réécrite quelques secondes après chaque modification et à la fermeture. Au lancement suivant, tu retrouves exactement ton travail, même non enregistré. Au premier lancement, SKEMZ reprend la session laissée par l'ancienne app « Tableau ».
 
@@ -158,7 +188,7 @@ grep -rnE "TcpStream|UdpSocket|std::net" src/ || echo "aucun usage réseau"
 
 Pour une preuve à l'exécution : lance l'app, puis dans un Terminal `lsof -i -a -c skemz` ne doit rien afficher.
 
-## Limites connues (version 0.11)
+## Limites connues (version 0.12)
 
 - Un seul utilisateur, pas de collaboration.
 - La mise en forme s'applique au bloc entier : pas de gras sur un seul mot.
@@ -184,6 +214,10 @@ Pour une preuve à l'exécution : lance l'app, puis dans un Terminal `lsof -i -a
 - Ordre des calques : les flèches sont toujours dessinées sous les blocs ; sur une zone de fond, elles en prennent la teinte (baisser l'opacité du fond).
 - Raccourcis Cmd+] / Cmd+[ : sur un clavier suisse romand ou français, les crochets demandent Alt (ou Option) et le raccourci peut ne pas répondre ; le menu **Ordre** marche toujours.
 - MCP : un seul schéma ouvert dans l'app à la fois ; deux agents qui écrivent le même fichier en même temps, le dernier gagne. Le rangement automatique (`disposer`) range les blocs reliés en colonnes et aligne tous les autres (tableau, zone de fond comprise) sur une rangée à la suite : à appeler avant d'ajouter tableau et zones, pas après.
+- Fiches : les champs sont fixes (pas de champ personnalisé), un seul prix par objet, une seule adresse IP par objet (pas de deuxième carte réseau ni d'adresse Dante séparée : la mettre dans les notes). Le prix est en CHF, sans TVA ni remise.
+- Les lignes de fiche sous un objet ne sont pas cliquables et ne comptent pas pour les repères d'alignement. Un objet posé juste en dessous peut les recouvrir.
+- Tableau des connexions : les ports sont du texte libre, SKEMZ ne vérifie pas qu'un port est utilisé deux fois.
+- Liste du matériel : les objets sont regroupés par fabricant et modèle exactement (« AW-UE150 » et « AWUE150 » font deux lignes).
 - L'historique d'annulation garde les 200 dernières étapes et ne survit pas à la fermeture.
 
 ## Structure du code
@@ -200,6 +234,9 @@ Pour une preuve à l'exécution : lance l'app, puis dans un Terminal `lsof -i -a
 - `src/layout.rs` : alignement, répartition et repères, testés.
 - `src/table.rs` : tableaux (grille, formules, lecture des nombres, collage), testé.
 - `src/table_ui.rs` : tableaux à l'écran (dessin, édition des cases, barre).
+- `src/fiche.rs` : fiches (champs, contrôles, numérotation), liste du matériel, connexions, plan d'adressage, CSV, testé.
+- `src/fiche_ui.rs` : fenêtre Fiche et lignes affichées sous les objets.
+- `src/rapport.rs` : pages de tableaux du PDF et assemblage d'un PDF de plusieurs pages.
 - `src/mcp.rs` : serveur MCP (JSON-RPC sur l'entrée/sortie standard), testé.
 - `src/layer_ui.rs`, `src/disk_ui.rs` : menus Opacité et Ordre, rechargement d'un fichier modifié ailleurs.
 - `src/ouverture.rs` : fichiers ouverts depuis le Finder (macOS).

@@ -45,13 +45,19 @@ dossier commun (disque réseau, dossier synchronisé).
 Tableau (touche G) : double-clic dans une case pour écrire, Tab pour avancer.
 Des cases copiées dans Excel se collent avec Ctrl+V. Calculs : =SOMME(B2:B8), =B2*C2…
 Opacité et ordre des calques : menus « Opacité » et « Ordre » au-dessus de la sélection.
+Fiche : double-clic sur un symbole (ou sur une flèche) pour noter nom, modèle,
+adresse IP, masque, DNS, prix… Les champs cochés s'affichent sur le schéma.
+À l'export PDF (Ctrl+E), cases à cocher pour ajouter la liste du matériel, le
+tableau des connexions et le plan d'adressage IP (aussi en CSV pour Excel).
+Le plan d'adressage révèle le réseau : ne l'envoyer qu'aux bonnes personnes.
 
 
 AGENTS (CLAUDE DESKTOP), FACULTATIF
 -----------------------------------
 SKEMZ peut être piloté par un agent IA qui dessine un schéma à partir d'une
 demande en langage courant. Désactivé tant que vous ne l'ajoutez pas.
-Attention : ce que l'agent lit part chez le fournisseur de son modèle.
+Attention : ce que l'agent lit part chez le fournisseur de son modèle,
+fiches comprises (adresses IP, MAC, numéros de série).
 Dans Claude Desktop : Réglages > Développeur > Modifier la configuration, puis
 dans claude_desktop_config.json :
   { "mcpServers": { "skemz": { "command": "/chemin/vers/SKEMZ-x.y.z-x86_64.AppImage", "args": ["mcp"] } } }

@@ -10,6 +10,7 @@
 //! de chaque ligne.
 
 use crate::board::{Board, End, Id, Kind, Node};
+use crate::fiche::{self, Report};
 use crate::route;
 use crate::text::{self, c32, darker, fade, is_dark};
 use egui::text::LayoutJob;
@@ -48,11 +49,23 @@ pub struct Options {
     pub paper: Paper,
     pub orientation: Orientation,
     pub only_selection: bool,
+    /// Pages en plus : liste du matériel, connexions, plan d'adressage.
+    pub bom: bool,
+    pub connections: bool,
+    pub ip_plan: bool,
+    /// Les mêmes tableaux en CSV à côté du PDF (écrits par l'appelant).
+    pub csv: bool,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Options { paper: Paper::Fit, orientation: Orientation::Auto, only_selection: false }
+        Options { paper: Paper::Fit, orientation: Orientation::Auto, only_selection: false, bom: false, connections: false, ip_plan: false, csv: false }
+    }
+}
+
+impl Options {
+    pub fn any_report(&self) -> bool {
+        self.bom || self.connections || self.ip_plan
     }
 }
 
@@ -142,9 +155,13 @@ pub fn to_svg(board: &Board, selection: &[Id], opts: Options, layout: Layout) ->
 
     // Encadrement du contenu.
     let mut bounds = Rect::NOTHING;
+    let measure = |line: &str, bold: bool| layout(text::fiche_job(line, bold, text::FICHE_SIZE, Color32::BLACK)).size();
     for id in &sc.nodes {
         if let Some(n) = board.node(*id) {
             bounds = bounds.union(n.rect);
+            for (_, _, r) in text::fiche_placed(n, &measure) {
+                bounds = bounds.union(r);
+            }
         }
     }
     for id in &sc.edges {
@@ -153,9 +170,10 @@ pub fn to_svg(board: &Board, selection: &[Id], opts: Options, layout: Layout) ->
                 bounds.extend_with(*q);
             }
             if let Some(e) = board.edge(*id)
-                && !e.label.is_empty()
+                && let label = fiche::edge_text(e)
+                && !label.is_empty()
             {
-                let g = layout(label_job(&e.label, Color32::BLACK));
+                let g = layout(label_job(&label, Color32::BLACK));
                 bounds = bounds.union(Rect::from_center_size(route::point_at(p, 0.5), g.size()));
             }
         }
@@ -204,10 +222,21 @@ pub fn to_svg(board: &Board, selection: &[Id], opts: Options, layout: Layout) ->
     for (i, n) in board.nodes.iter().filter(|n| sc.nodes.contains(&n.id)).enumerate() {
         node_svg(&mut s, board, n, i, layout);
     }
-    for e in board.edges.iter().filter(|e| sc.edges.contains(&e.id) && !e.label.is_empty()) {
+    // Lignes des fiches, sous chaque objet.
+    for n in board.nodes.iter().filter(|n| sc.nodes.contains(&n.id)) {
+        for (line, bold, r) in text::fiche_placed(n, &measure) {
+            let g = layout(text::fiche_job(&line, bold, text::FICHE_SIZE, text::FICHE_COLOR));
+            galley_svg(&mut s, &g, r.min, text::FICHE_COLOR, &FontSpec { bold, ..FontSpec::label_sized(text::FICHE_SIZE) });
+        }
+    }
+    for e in board.edges.iter().filter(|e| sc.edges.contains(&e.id)) {
+        let label = fiche::edge_text(e);
+        if label.is_empty() {
+            continue;
+        }
         let Some(path) = routes.get(&e.id) else { continue };
         let color = label_color(e.color);
-        let g = layout(label_job(&e.label, color));
+        let g = layout(label_job(&label, color));
         let at = route::point_at(path, 0.5);
         let r = Rect::from_center_size(at, g.size());
         let bg = r.expand2(vec2(6.0, 2.0));
@@ -219,13 +248,13 @@ pub fn to_svg(board: &Board, selection: &[Id], opts: Options, layout: Layout) ->
 }
 
 /// Police utilisée pour un texte, telle que le PDF doit la demander.
-struct FontSpec {
-    choice: crate::fonts::FontChoice,
-    size: f32,
-    bold: bool,
-    italic: bool,
-    underline: bool,
-    strike: bool,
+pub(crate) struct FontSpec {
+    pub(crate) choice: crate::fonts::FontChoice,
+    pub(crate) size: f32,
+    pub(crate) bold: bool,
+    pub(crate) italic: bool,
+    pub(crate) underline: bool,
+    pub(crate) strike: bool,
 }
 
 impl FontSpec {
@@ -241,9 +270,13 @@ impl FontSpec {
     }
 
     fn label() -> Self {
+        Self::label_sized(LABEL_SIZE)
+    }
+
+    fn label_sized(size: f32) -> Self {
         FontSpec {
             choice: crate::fonts::FontChoice::Inter,
-            size: LABEL_SIZE,
+            size,
             bold: false,
             italic: false,
             underline: false,
@@ -258,7 +291,7 @@ impl FontSpec {
 /// absents de la police choisie passent en Inter du même style, exactement
 /// comme à l'écran. Chaque segment est placé à la position calculée par
 /// egui, ce qui évite toute réinterprétation par le convertisseur PDF.
-fn galley_svg(s: &mut String, g: &Galley, pos: Pos2, color: Color32, f: &FontSpec) {
+pub(crate) fn galley_svg(s: &mut String, g: &Galley, pos: Pos2, color: Color32, f: &FontSpec) {
     use crate::fonts::{FontChoice, has_glyph};
     let mut deco = Vec::new();
     if f.underline {
@@ -520,8 +553,41 @@ pub fn svg_to_pdf(svg: &str) -> Result<Vec<u8>, String> {
         .map_err(|e| format!("Export impossible (PDF) : {e:?}"))
 }
 
-pub fn to_pdf(board: &Board, selection: &[Id], opts: Options, layout: Layout) -> Result<Vec<u8>, String> {
-    svg_to_pdf(&to_svg(board, selection, opts, layout)?)
+/// Tableaux demandés dans `opts`, pour ce qui part dans le PDF.
+pub fn reports(board: &Board, selection: &[Id], opts: Options) -> Vec<Report> {
+    let sc = scope(board, selection, opts.only_selection);
+    let mut b = board.clone();
+    b.nodes.retain(|n| sc.nodes.contains(&n.id));
+    b.edges.retain(|e| sc.edges.contains(&e.id));
+    let mut out = Vec::new();
+    if opts.bom {
+        out.push(fiche::bom(&b));
+    }
+    if opts.connections {
+        out.push(fiche::connections(&b));
+    }
+    if opts.ip_plan {
+        out.push(fiche::ip_plan(&b));
+    }
+    out
+}
+
+/// Fichiers CSV à écrire à côté du PDF : « schema-materiel.csv »…
+pub fn csv_files(pdf: &std::path::Path, reports: &[Report]) -> Vec<(std::path::PathBuf, String)> {
+    let stem = pdf.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "schema".into());
+    reports.iter().map(|r| (pdf.with_file_name(format!("{stem}-{}.csv", r.file_suffix)), fiche::to_csv(r))).collect()
+}
+
+/// PDF du schéma, suivi des pages de tableaux demandées. `doc` : nom du
+/// schéma, en pied de ces pages.
+pub fn to_pdf(board: &Board, selection: &[Id], opts: Options, doc: &str, layout: Layout) -> Result<Vec<u8>, String> {
+    let svg = to_svg(board, selection, opts, layout)?;
+    if !opts.any_report() {
+        return svg_to_pdf(&svg);
+    }
+    let mut pages = vec![svg];
+    pages.extend(crate::rapport::report_svgs(&reports(board, selection, opts), doc, layout));
+    crate::rapport::svgs_to_pdf(&pages)
 }
 
 /// Exécute `f` avec un contexte egui dont les polices sont prêtes, sans
@@ -584,7 +650,7 @@ pub mod tests {
 
     #[test]
     fn pdf_is_produced_with_embedded_fonts() {
-        let pdf = with_layout(|l| to_pdf(&sample(), &[], Options::default(), l)).unwrap();
+        let pdf = with_layout(|l| to_pdf(&sample(), &[], Options::default(), "essai", l)).unwrap();
         assert!(pdf.starts_with(b"%PDF"));
         let raw = String::from_utf8_lossy(&pdf);
         assert!(raw.contains("FontFile2") || raw.contains("FontFile3"), "les polices sont incluses");

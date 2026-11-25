@@ -6,6 +6,7 @@
 mod app;
 mod board;
 mod export;
+mod fiche;
 mod files;
 mod fonts;
 mod images;
@@ -14,6 +15,7 @@ mod mcp;
 mod library;
 mod lists;
 mod ouverture;
+mod rapport;
 mod route;
 mod table;
 mod text;

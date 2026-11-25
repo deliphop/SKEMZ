@@ -9,8 +9,9 @@
 //! Attention : ce que l'agent lit ici part chez le fournisseur de son
 //! modèle. C'est l'utilisateur qui choisit de brancher un agent.
 
-use crate::board::{Board, EdgeStyle, End, Id, Kind, Order, Part, TextAlign};
+use crate::board::{Board, EdgeStyle, End, Id, Kind, Order, Part};
 use crate::export;
+use crate::fiche::{self, Fiche};
 use crate::files;
 use crate::images;
 use crate::library;
@@ -131,7 +132,7 @@ fn tools() -> Value {
         {
             "name": "schema_lire",
             "title": "Lire un schéma",
-            "description": "Décrit un schéma : blocs (identifiant, sorte, texte, position, taille, couleur), flèches (de, vers, étiquette) et contenu des tableaux.",
+            "description": "Décrit un schéma : blocs (identifiant, sorte, texte, position, taille, couleur, fiche), flèches (de, vers, étiquette, fiche), contenu des tableaux et alertes réseau.",
             "inputSchema": {"type": "object", "properties": {"fichier": fichier}, "required": ["fichier"]},
             "annotations": {"readOnlyHint": true}
         },
@@ -145,7 +146,7 @@ fn tools() -> Value {
         {
             "name": "objet_ajouter",
             "title": "Poser un objet de la bibliothèque",
-            "description": "Pose le symbole d'un appareil de la bibliothèque (nom exact ou partiel, voir bibliotheque_lister). legende ajoute un texte sous le symbole (ex. « Caméra 1 »). Renvoie l'identifiant du symbole.",
+            "description": "Pose le symbole d'un appareil de la bibliothèque (nom exact ou partiel, voir bibliotheque_lister). Le symbole reçoit une fiche : modèle = nom de l'objet, nom par défaut « Modèle N » affiché dessous. legende remplace ce nom (ex. « Cam cour »). Renvoie l'identifiant du symbole.",
             "inputSchema": {"type": "object", "properties": with(json!({"fichier": fichier, "objet": {"type": "string"}, "legende": {"type": "string"}}), &placement), "required": ["fichier", "objet"]}
         },
         {
@@ -197,6 +198,18 @@ fn tools() -> Value {
             }, "required": ["fichier", "id"]}
         },
         {
+            "name": "fiche_modifier",
+            "title": "Remplir la fiche d'un objet ou d'une flèche",
+            "description": "Fiche d'un objet : nom, fabricant, modele, emplacement, ip, masque (255.255.255.0 ou /24), passerelle, dns (adresses séparées par des virgules), vlan, mac, serie, prix (CHF HT), notes. Fiche d'une flèche : port_depart, port_arrivee, cable, longueur, repere, notes. champs = {cle: valeur} (valeur vide = effacer). afficher / masquer = clés à montrer ou non sur le schéma. Les valeurs mal formées (IP, masque, MAC, prix) sont refusées. Renvoie la fiche et les alertes réseau (IP en double, passerelle hors réseau).",
+            "inputSchema": {"type": "object", "properties": {
+                "fichier": fichier,
+                "id": id,
+                "champs": {"type": "object", "additionalProperties": {"type": "string"}},
+                "afficher": {"type": "array", "items": {"type": "string"}},
+                "masquer": {"type": "array", "items": {"type": "string"}}
+            }, "required": ["fichier", "id"]}
+        },
+        {
             "name": "supprimer",
             "title": "Supprimer",
             "description": "Supprime des blocs (et leurs flèches) ou des flèches.",
@@ -212,12 +225,16 @@ fn tools() -> Value {
         {
             "name": "exporter_pdf",
             "title": "Exporter en PDF",
-            "description": "Exporte le schéma en PDF vectoriel.",
+            "description": "Exporte le schéma en PDF vectoriel. Pages en plus, d'après les fiches : materiel (liste du matériel avec quantités et prix), connexions (liste de câblage), adresses_ip (plan d'adressage). csv=true écrit aussi ces tableaux en CSV (Excel) à côté du PDF.",
             "inputSchema": {"type": "object", "properties": {
                 "fichier": fichier,
                 "sortie": {"type": "string", "description": "Chemin absolu du PDF à écrire (.pdf)."},
                 "papier": {"type": "string", "enum": ["ajuste", "A4", "A3"]},
-                "orientation": {"type": "string", "enum": ["auto", "portrait", "paysage"]}
+                "orientation": {"type": "string", "enum": ["auto", "portrait", "paysage"]},
+                "materiel": {"type": "boolean"},
+                "connexions": {"type": "boolean"},
+                "adresses_ip": {"type": "boolean"},
+                "csv": {"type": "boolean"}
             }, "required": ["fichier", "sortie"]}
         }
     ])
@@ -234,6 +251,7 @@ fn call(name: &str, a: &Value) -> Result<String, String> {
         "relier" => edit(a, |b| relier(b, a)),
         "modifier" => edit(a, |b| modifier(b, a)),
         "supprimer" => edit(a, |b| supprimer(b, a)),
+        "fiche_modifier" => edit(a, |b| fiche_modifier(b, a)),
         "disposer" => edit(a, |b| disposer(b, a)),
         "exporter_pdf" => exporter_pdf(a),
         _ => Err(format!("Outil inconnu : {name}")),
@@ -337,6 +355,10 @@ fn schema_lire(a: &Value) -> Result<String, String> {
                 v["lignes"] = json!(t.cells);
                 v["valeurs"] = json!(t.evaluate().iter().map(|r| r.iter().map(|c| c.text.clone()).collect::<Vec<_>>()).collect::<Vec<_>>());
             }
+            if let Some(fi) = &n.fiche {
+                v["fiche"] = fiche_json(fi);
+                v["nom"] = json!(fi.name());
+            }
             if !n.opacity.is_opaque() {
                 v["opacite"] = json!({"fond": (n.opacity.fill * 100.0).round(), "contour": (n.opacity.stroke * 100.0).round(), "texte": (n.opacity.text * 100.0).round()});
             }
@@ -351,10 +373,17 @@ fn schema_lire(a: &Value) -> Result<String, String> {
             if !e.label.is_empty() {
                 v["etiquette"] = json!(e.label);
             }
+            if let Some(fi) = &e.fiche {
+                v["fiche"] = fiche_json(fi);
+            }
             v
         })
         .collect();
-    let out = json!({"fichier": path.display().to_string(), "blocs": blocs, "fleches": fleches, "ordre_des_calques": "les derniers blocs de la liste sont devant"});
+    let mut out = json!({"fichier": path.display().to_string(), "blocs": blocs, "fleches": fleches, "ordre_des_calques": "les derniers blocs de la liste sont devant"});
+    let alerts: Vec<String> = fiche::network_remarks(&b).into_iter().filter_map(|(id, r)| Some(format!("{} (id {id}) : {}", fiche::node_name(b.node(id)?), r.join(" ; ")))).collect();
+    if !alerts.is_empty() {
+        out["alertes_reseau"] = json!(alerts);
+    }
     Ok(serde_json::to_string_pretty(&out).unwrap_or_default())
 }
 
@@ -430,17 +459,13 @@ fn objet_ajouter(b: &mut Board, a: &Value) -> Result<String, String> {
     let rect = place(b, a, size)?;
     let key = b.add_asset(&im.bytes, im.mime);
     let id = b.add_image(key, rect);
-    let mut msg = format!("Objet « {} » posé : id {id}", item.name);
-    if let Some(text) = s(a, "legende").filter(|t| !t.trim().is_empty()) {
-        let w = rect.width().max(160.0);
-        let r = Rect::from_min_size(pos2(rect.center().x - w / 2.0, rect.max.y + 8.0), vec2(w, 30.0));
-        let lid = b.add_node(Kind::Text, r, crate::app::DEFAULT_TEXT_COLOR);
-        let n = b.node_mut(lid).expect("vient d'être créée");
-        n.text = text.to_string();
-        n.style.align = Some(TextAlign::Center);
-        msg.push_str(&format!(", légende id {lid}"));
+    let mut fi = fiche::for_library_object(b, &item.name);
+    if let Some(text) = s(a, "legende") {
+        fi.set("nom", text);
     }
-    Ok(msg)
+    let name = fi.name();
+    b.node_mut(id).expect("vient d'être créée").fiche = Some(fi);
+    Ok(format!("Objet « {} » posé : id {id}, nom « {name} »", item.name))
 }
 
 fn bloc_ajouter(b: &mut Board, a: &Value) -> Result<String, String> {
@@ -549,6 +574,53 @@ fn modifier(b: &mut Board, a: &Value) -> Result<String, String> {
     Ok(format!("Bloc {id} modifié"))
 }
 
+fn fiche_json(f: &Fiche) -> Value {
+    json!({"champs": f.champs, "afficher": f.afficher})
+}
+
+fn fiche_modifier(b: &mut Board, a: &Value) -> Result<String, String> {
+    let id = id_arg(a, "id")?;
+    let is_node = b.node(id).is_some();
+    if !is_node && b.edge(id).is_none() {
+        return Err(format!("Aucun bloc ni flèche {id}"));
+    }
+    let defs = if is_node { fiche::NODE_FIELDS } else { fiche::EDGE_FIELDS };
+    let mut f = if is_node { b.node(id).and_then(|n| n.fiche.clone()) } else { b.edge(id).and_then(|e| e.fiche.clone()) }.unwrap_or_default();
+    let before_base = f.base();
+    let known = |k: &str| defs.iter().find(|d| d.key == k).ok_or_else(|| format!("Champ inconnu : {k} (possibles : {})", defs.iter().map(|d| d.key).collect::<Vec<_>>().join(", ")));
+    if let Some(champs) = a.get("champs").and_then(Value::as_object) {
+        for (k, v) in champs {
+            let d = known(k)?;
+            let v = v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string());
+            if let Some(err) = fiche::check(d.sort, &v) {
+                return Err(format!("{} : {err}", d.label));
+            }
+            f.set(k, &v);
+        }
+    }
+    for (key, on) in [("afficher", true), ("masquer", false)] {
+        for k in a.get(key).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
+            known(k)?;
+            f.show(k, on);
+        }
+    }
+    let mut msg = format!("Fiche {id} enregistrée");
+    if is_node {
+        if f.numero == 0 || f.base().to_lowercase() != before_base.to_lowercase() {
+            f.numero = fiche::next_number(b, &f.base(), Some(id));
+        }
+        let warn = fiche::remarks_for(b, id, &f);
+        msg = format!("Fiche de « {} » (id {id}) enregistrée", f.name());
+        if !warn.is_empty() {
+            msg.push_str(&format!(" ; attention : {}", warn.join(" ; ")));
+        }
+        b.node_mut(id).expect("vérifié").fiche = Some(f);
+    } else if let Some(e) = b.edge_mut(id) {
+        e.fiche = (f != Fiche::default()).then_some(f);
+    }
+    Ok(msg)
+}
+
 fn supprimer(b: &mut Board, a: &Value) -> Result<String, String> {
     let ids: Vec<Id> = a.get("ids").and_then(Value::as_array).map(|v| v.iter().filter_map(Value::as_u64).collect()).unwrap_or_default();
     if ids.is_empty() {
@@ -583,10 +655,27 @@ fn exporter_pdf(a: &Value) -> Result<String, String> {
         "paysage" => export::Orientation::Landscape,
         _ => export::Orientation::Auto,
     };
-    let opts = export::Options { paper, orientation, ..Default::default() };
-    let pdf = export::with_layout(|l| export::to_pdf(&b, &[], opts, l))?;
+    let flag = |k: &str| a.get(k).and_then(Value::as_bool).unwrap_or(false);
+    let opts = export::Options {
+        paper,
+        orientation,
+        bom: flag("materiel"),
+        connections: flag("connexions"),
+        ip_plan: flag("adresses_ip"),
+        csv: flag("csv"),
+        ..Default::default()
+    };
+    let doc = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let pdf = export::with_layout(|l| export::to_pdf(&b, &[], opts, &doc, l))?;
     files::write_bytes_atomic(&out, &pdf).map_err(|e| format!("Écriture du PDF impossible : {e}"))?;
-    Ok(format!("PDF écrit : {} ({} Ko)", out.display(), pdf.len() / 1024))
+    let mut msg = format!("PDF écrit : {} ({} Ko)", out.display(), pdf.len() / 1024);
+    if opts.csv && opts.any_report() {
+        for (p, text) in export::csv_files(&out, &export::reports(&b, &[], opts)) {
+            files::write_bytes_atomic(&p, text.as_bytes()).map_err(|e| format!("Écriture de {} impossible : {e}", p.display()))?;
+            msg.push_str(&format!("\nCSV écrit : {}", p.display()));
+        }
+    }
+    Ok(msg)
 }
 
 // ---------------------------------------------------------------- Disposition
@@ -656,6 +745,10 @@ fn disposer(b: &mut Board, a: &Value) -> Result<String, String> {
     // Taille d'un bloc avec sa légende.
     let footprint = |b: &Board, id: Id| -> Vec2 {
         let mut r = b.node(id).map(|n| n.rect).unwrap_or(Rect::NOTHING);
+        // Lignes de la fiche affichées dessous.
+        if let Some(n) = b.node(id) {
+            r.max.y += fiche::lines_height(n);
+        }
         for (t, owner) in &legend_of {
             if *owner == id
                 && let Some(n) = b.node(*t)
@@ -666,7 +759,10 @@ fn disposer(b: &mut Board, a: &Value) -> Result<String, String> {
         r.size()
     };
     let origin = b.nodes.iter().fold(Rect::NOTHING, |r, n| r.union(n.rect)).min;
-    let (gap_main, gap_cross) = (120.0, 60.0);
+    // Assez de place entre colonnes pour lire le texte des flèches.
+    let longest = b.edges.iter().map(|e| fiche::edge_text(e).chars().count()).max().unwrap_or(0) as f32;
+    let gap_main = if vertical { 120.0 } else { (longest * 8.0 + 60.0).clamp(120.0, 360.0) };
+    let gap_cross = 60.0;
     let mut targets: HashMap<Id, Pos2> = HashMap::new();
     // Taille de chaque couche sur l'axe transverse, pour les centrer.
     let cross = |v: Vec2| if vertical { v.x } else { v.y };
@@ -832,5 +928,41 @@ mod tests {
         disposer(&mut b, &json!({})).unwrap();
         let (i, l) = (b.node(img).unwrap().rect, b.node(lbl).unwrap().rect);
         assert!((l.center().x - i.center().x).abs() < 1.0 && (l.min.y - i.max.y - 8.0).abs() < 1.0, "{i:?} {l:?}");
+    }
+
+    #[test]
+    fn fiches_and_report_pages() {
+        let d = tmp("fiches");
+        let f = d.join("reseau.board");
+        let fs = f.to_str().unwrap();
+        tool("schema_creer", json!({"fichier": fs}));
+        let cam = id_in(&tool("bloc_ajouter", json!({"fichier": fs, "sorte": "rectangle", "texte": "Cam"})).1);
+        let sw = id_in(&tool("bloc_ajouter", json!({"fichier": fs, "sorte": "rectangle", "texte": "Switch"})).1);
+        let e = id_in(&tool("relier", json!({"fichier": fs, "de": cam, "vers": sw, "etiquette": "NDI"})).1);
+        let (err, t) = tool("fiche_modifier", json!({"fichier": fs, "id": cam, "champs": {"modele": "AW-UE150", "ip": "10.0.0.300"}}));
+        assert!(err && t.contains("IPv4"), "{t}");
+        let (err, t) = tool("fiche_modifier", json!({"fichier": fs, "id": cam, "champs": {"modele": "AW-UE150", "fabricant": "Panasonic", "ip": "10.0.0.5", "masque": "/24", "prix": "8900"}, "afficher": ["nom", "ip"]}));
+        assert!(!err && t.contains("AW-UE150 1"), "{t}");
+        let (_, t) = tool("fiche_modifier", json!({"fichier": fs, "id": sw, "champs": {"ip": "10.0.0.5"}}));
+        assert!(t.contains("IP en double"), "{t}");
+        assert!(tool("fiche_modifier", json!({"fichier": fs, "id": e, "champs": {"ip": "1.1.1.1"}})).0, "pas d'IP sur une flèche");
+        let (err, _) = tool("fiche_modifier", json!({"fichier": fs, "id": e, "champs": {"cable": "Cat6A", "longueur": "30 m", "repere": "R-01"}, "afficher": ["cable"]}));
+        assert!(!err);
+        let (_, t) = tool("schema_lire", json!({"fichier": fs}));
+        assert!(t.contains("alertes_reseau") && t.contains("Cat6A"), "{t}");
+        let out = d.join("reseau.pdf");
+        let (err, t) = tool("exporter_pdf", json!({"fichier": fs, "sortie": out.to_str().unwrap(), "materiel": true, "connexions": true, "adresses_ip": true, "csv": true}));
+        assert!(!err, "{t}");
+        let pdf = std::fs::read(&out).unwrap();
+        let raw = String::from_utf8_lossy(&pdf);
+        assert!(raw.contains("/Count 4"), "schéma + 3 pages");
+        let csv = std::fs::read_to_string(d.join("reseau-connexions.csv")).unwrap();
+        assert!(csv.contains("R-01;AW-UE150 1;;Switch;;NDI;Cat6A;30 m"), "{csv}");
+        assert!(std::fs::read_to_string(d.join("reseau-adresses-ip.csv")).unwrap().contains("IP en double"));
+        // Le nom affiché sous l'objet part dans le PDF ; l'étiquette de la flèche aussi.
+        let b = files::load(&f).unwrap();
+        let svg = export::with_layout(|l| export::to_svg(&b, &[], export::Options::default(), l)).unwrap();
+        assert!(svg.contains(">AW-UE150 1</text>") && svg.contains(">IP 10.0.0.5</text>"), "{svg}");
+        assert!(svg.contains("NDI · Cat6A"), "{svg}");
     }
 }

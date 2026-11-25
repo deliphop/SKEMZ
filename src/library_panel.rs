@@ -126,10 +126,19 @@ impl SkemzApp {
     /// Pose un élément de la bibliothèque sur le schéma (`at` : point du tableau).
     pub(super) fn insert_library_item(&mut self, path: &Path, at: Option<Pos2>) {
         let at = at.unwrap_or_else(|| self.cam.to_world(Pos2::ZERO, (self.canvas_size / 2.0).to_pos2()));
+        let before = self.board.next_id;
         self.import_images_sized(vec![path.to_path_buf()], at, LIB_MAX);
-        if let Some(name) = path.file_stem() {
-            self.status = format!("« {} » ajouté au schéma", name.to_string_lossy());
+        // L'objet posé reçoit sa fiche : modèle = nom du symbole, « Modèle N » affiché.
+        let name = self.lib.items.iter().find(|it| it.path == path).map(|it| it.name.clone());
+        let name = name.or_else(|| path.file_stem().map(|s| s.to_string_lossy().into_owned())).unwrap_or_default();
+        let added: Vec<Id> = self.selection.iter().copied().filter(|id| *id >= before).collect();
+        for id in added {
+            let f = crate::fiche::for_library_object(&self.board, &name);
+            if let Some(n) = self.board.node_mut(id) {
+                n.fiche = Some(f);
+            }
         }
+        self.status = format!("« {name} » ajouté au schéma (double-clic : sa fiche)");
     }
 
     /// Glisser-déposer depuis le panneau vers le canevas.

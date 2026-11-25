@@ -1,6 +1,6 @@
 [package]
 name = "skemz"
-version = "0.11.0"
+version = "0.12.0"
 edition = "2024"
 description = "SKEMZ : schémas techniques, tableau blanc local, sans réseau"
 
@@ -13,6 +13,8 @@ image = { version = "0.25.10", default-features = false, features = ["png", "jpe
 resvg = { version = "0.45", default-features = false, features = ["text", "raster-images"] }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
+# Assemblage du PDF de plusieurs pages (schéma + tableaux).
+pdf-writer = "0.12"
 svg2pdf = { version = "0.13", default-features = false, features = ["text", "image"] }
 ttf-parser = { version = "0.25", default-features = false, features = ["std", "opentype-layout"] }
 usvg = { version = "0.45", default-features = false, features = ["text"] }

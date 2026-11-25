@@ -143,3 +143,32 @@ pub fn cell_pos(n: &Node, numeric: bool, inner: Rect) -> Pos2 {
     };
     pos2(x, inner.min.y)
 }
+
+// ---------------------------------------------------------------- Fiches
+
+/// Taille des lignes de fiche affichées sous un objet (unités du tableau).
+pub const FICHE_SIZE: f32 = 12.0;
+/// Écart entre le bas de l'objet et la première ligne.
+pub const FICHE_GAP: f32 = 4.0;
+pub const FICHE_COLOR: Color32 = Color32::from_rgb(55, 55, 60);
+
+/// Une ligne de fiche (le nom en gras), à la taille `size`.
+pub fn fiche_job(line: &str, bold: bool, size: f32, color: Color32) -> LayoutJob {
+    let font = FontId::new(size, crate::fonts::FontChoice::Inter.family(bold, false));
+    LayoutJob::simple_singleline(line.to_owned(), font, color)
+}
+
+/// Lignes à afficher sous `n`, avec leur rectangle (unités du tableau),
+/// centrées sous l'objet. `layout` mesure une ligne à la taille FICHE_SIZE.
+pub fn fiche_placed(n: &Node, measure: &dyn Fn(&str, bool) -> Vec2) -> Vec<(String, bool, Rect)> {
+    let mut y = n.rect.max.y + FICHE_GAP;
+    crate::fiche::node_lines(n)
+        .into_iter()
+        .map(|(line, bold)| {
+            let size = measure(&line, bold);
+            let r = Rect::from_min_size(pos2(n.rect.center().x - size.x / 2.0, y), size);
+            y += size.y;
+            (line, bold, r)
+        })
+        .collect()
+}
