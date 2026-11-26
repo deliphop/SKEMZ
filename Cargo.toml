@@ -1,6 +1,6 @@
 [package]
 name = "skemz"
-version = "0.12.1"
+version = "0.13.0"
 edition = "2024"
 description = "SKEMZ : schémas techniques, tableau blanc local, sans réseau"
 

@@ -9,7 +9,7 @@
 //! Attention : ce que l'agent lit ici part chez le fournisseur de son
 //! modèle. C'est l'utilisateur qui choisit de brancher un agent.
 
-use crate::board::{Board, EdgeStyle, End, Id, Kind, Order, Part};
+use crate::board::{Board, EdgeStyle, End, Heads, Id, Kind, Order, Part};
 use crate::export;
 use crate::fiche::{self, Fiche};
 use crate::files;
@@ -177,6 +177,7 @@ fn tools() -> Value {
         "y": {"type": "number"}
     });
     let couleur = json!({"type": "string", "enum": ["jaune", "orange", "rose", "violet", "bleu", "vert", "gris", "noir"]});
+    let pointes = json!({"type": "string", "enum": ["fin", "deux", "aucune"]});
     let with = |base: Value, extra: &Value| {
         let mut b = base;
         if let (Some(o), Some(e)) = (b.as_object_mut(), extra.as_object()) {
@@ -240,18 +241,21 @@ fn tools() -> Value {
         {
             "name": "relier",
             "title": "Relier deux blocs",
-            "description": "Trace une flèche d'un bloc vers un autre ; le tracé évite les autres blocs. etiquette = texte sur la flèche (type de signal, câble…). Renvoie l'identifiant de la flèche.",
-            "inputSchema": {"type": "object", "properties": {"fichier": fichier, "de": id, "vers": id, "etiquette": {"type": "string"}}, "required": ["fichier", "de", "vers"]}
+            "description": "Trace un lien d'un bloc vers un autre ; le tracé évite les autres blocs. etiquette = texte sur le lien (type de signal, câble…). pointes : fin (flèche, par défaut : le signal va de 'de' vers 'vers'), deux (dans les deux sens), aucune (lien sans sens : réseau Ethernet, alimentation, intercom…). pointilles = trait en pointillés (sans fil, secours). Renvoie l'identifiant du lien.",
+            "inputSchema": {"type": "object", "properties": {"fichier": fichier, "de": id, "vers": id, "etiquette": {"type": "string"}, "pointes": pointes, "pointilles": {"type": "boolean"}}, "required": ["fichier", "de", "vers"]}
         },
         {
             "name": "modifier",
             "title": "Modifier un bloc ou une flèche",
-            "description": "Change le texte, la couleur, la position, la taille, l'opacité (0 à 100) ou l'ordre des calques d'un bloc ; pour une flèche, seulement etiquette.",
+            "description": "Change le texte, la couleur, la position, la taille, l'opacité (0 à 100) ou l'ordre des calques d'un bloc ; pour un lien : etiquette, pointes, pointilles, inverser (échange départ et arrivée).",
             "inputSchema": {"type": "object", "properties": {
                 "fichier": fichier,
                 "id": id,
                 "texte": {"type": "string"},
                 "etiquette": {"type": "string"},
+                "pointes": pointes,
+                "pointilles": {"type": "boolean"},
+                "inverser": {"type": "boolean"},
                 "couleur": couleur,
                 "x": {"type": "number"}, "y": {"type": "number"},
                 "largeur": {"type": "number"}, "hauteur": {"type": "number"},
@@ -441,6 +445,14 @@ fn schema_lire(a: &Value) -> Result<String, String> {
             if let Some(fi) = &e.fiche {
                 v["fiche"] = fiche_json(fi);
             }
+            match e.heads {
+                Heads::End => {}
+                Heads::Both => v["pointes"] = json!("deux"),
+                Heads::None => v["pointes"] = json!("aucune"),
+            }
+            if e.dashed {
+                v["pointilles"] = json!(true);
+            }
             v
         })
         .collect();
@@ -582,21 +594,50 @@ fn relier(b: &mut Board, a: &Value) -> Result<String, String> {
     if from == to {
         return Err("Une flèche relie deux blocs différents".into());
     }
+    let heads = heads_arg(a)?.unwrap_or_default();
     let id = b.add_edge(End::Node(from), End::Node(to), crate::app::DEFAULT_TEXT_COLOR, EdgeStyle::Elbow);
+    let e = b.edge_mut(id).expect("vient d'être créé");
     if let Some(l) = s(a, "etiquette") {
-        b.edge_mut(id).expect("vient d'être créée").label = l.to_string();
+        e.label = l.to_string();
     }
-    Ok(format!("Flèche {from} → {to} : id {id}"))
+    e.heads = heads;
+    e.dashed = a.get("pointilles").and_then(Value::as_bool).unwrap_or(false);
+    let sign = match heads {
+        Heads::End => "→",
+        Heads::Both => "↔",
+        Heads::None => "—",
+    };
+    Ok(format!("Lien {from} {sign} {to} : id {id}"))
+}
+
+fn heads_arg(a: &Value) -> Result<Option<Heads>, String> {
+    Ok(match s(a, "pointes") {
+        None => None,
+        Some("fin") => Some(Heads::End),
+        Some("deux") => Some(Heads::Both),
+        Some("aucune") => Some(Heads::None),
+        Some(o) => return Err(format!("pointes : fin, deux ou aucune (pas « {o} »)")),
+    })
 }
 
 fn modifier(b: &mut Board, a: &Value) -> Result<String, String> {
     let id = id_arg(a, "id")?;
     if b.node(id).is_none() {
+        let heads = heads_arg(a)?;
         let e = b.edge_mut(id).ok_or_else(|| format!("Aucun bloc ni flèche {id}"))?;
         if let Some(l) = s(a, "etiquette").or(s(a, "texte")) {
             e.label = l.to_string();
         }
-        return Ok(format!("Flèche {id} modifiée"));
+        if let Some(h) = heads {
+            e.heads = h;
+        }
+        if let Some(d) = a.get("pointilles").and_then(Value::as_bool) {
+            e.dashed = d;
+        }
+        if a.get("inverser").and_then(Value::as_bool) == Some(true) && !b.reverse_edge(id) {
+            return Err("Un embranchement ne peut pas être inversé".into());
+        }
+        return Ok(format!("Lien {id} modifié"));
     }
     let color = color_arg(a)?;
     let n = b.node_mut(id).expect("vérifié");
@@ -1047,5 +1088,27 @@ mod tests {
             assert!(inside(&roots, &ok.join("lien/ailleurs.board")).is_err(), "pas de sortie par un lien");
         }
         assert!(inside(&[], &d.join("x.board")).is_err(), "dossiers réglés mais introuvables : rien");
+    }
+
+    #[test]
+    fn links_without_direction() {
+        let d = tmp("liens");
+        let f = d.join("reseau.board");
+        let fs = f.to_str().unwrap();
+        tool("schema_creer", json!({"fichier": fs}));
+        let a = id_in(&tool("bloc_ajouter", json!({"fichier": fs, "sorte": "rectangle", "texte": "Switch"})).1);
+        let c = id_in(&tool("bloc_ajouter", json!({"fichier": fs, "sorte": "rectangle", "texte": "Console"})).1);
+        let (err, t) = tool("relier", json!({"fichier": fs, "de": a, "vers": c, "etiquette": "Dante", "pointes": "aucune"}));
+        assert!(!err && t.contains("—"), "{t}");
+        let e = id_in(&t);
+        assert!(tool("relier", json!({"fichier": fs, "de": a, "vers": c, "pointes": "gauche"})).0);
+        let (err, _) = tool("modifier", json!({"fichier": fs, "id": e, "pointilles": true}));
+        assert!(!err);
+        let (_, t) = tool("schema_lire", json!({"fichier": fs}));
+        assert!(t.contains("\"pointes\": \"aucune\"") || t.contains("\"pointes\":\"aucune\""), "{t}");
+        let b = files::load(&f).unwrap();
+        let svg = export::with_layout(|l| export::to_svg(&b, &[], export::Options::default(), l)).unwrap();
+        assert!(svg.contains("stroke-dasharray"), "pointillés dans le PDF");
+        assert_eq!(svg.matches("<path d=\"M").count(), 1, "un trait, aucune pointe : {svg}");
     }
 }

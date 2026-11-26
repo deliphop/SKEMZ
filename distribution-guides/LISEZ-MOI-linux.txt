@@ -45,6 +45,8 @@ dossier commun (disque réseau, dossier synchronisé).
 Tableau (touche G) : double-clic dans une case pour écrire, Tab pour avancer.
 Des cases copiées dans Excel se collent avec Ctrl+V. Calculs : =SOMME(B2:B8), =B2*C2…
 Opacité et ordre des calques : menus « Opacité » et « Ordre » au-dessus de la sélection.
+Liens : sélectionner un lien pour choisir → (sens du signal), ↔ (deux sens)
+ou — (sans sens, ex. réseau), et le pointillé (sans fil).
 Fiche : double-clic sur un symbole (ou sur une flèche) pour noter nom, modèle,
 adresse IP, masque, DNS, prix… Les champs cochés s'affichent sur le schéma.
 À l'export PDF (Ctrl+E), cases à cocher pour ajouter la liste du matériel, le

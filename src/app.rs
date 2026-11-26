@@ -221,6 +221,9 @@ pub struct SkemzApp {
     last_disk_check: f64,
     reload_prompt: bool,
     fiche_edit: Option<fiche_ui::FicheEdit>,
+    /// Pointes et pointillés des prochains liens : les derniers choisis.
+    new_heads: board::Heads,
+    new_dashed: bool,
 }
 
 impl SkemzApp {
@@ -273,6 +276,8 @@ impl SkemzApp {
             last_disk_check: f64::NEG_INFINITY,
             reload_prompt: false,
             fiche_edit: None,
+            new_heads: board::Heads::End,
+            new_dashed: false,
         };
         match open {
             Some(p) => app.open_path(p),
@@ -1355,7 +1360,7 @@ impl SkemzApp {
                         None if self.color == PALETTE[0].1 => DEFAULT_TEXT_COLOR,
                         None => self.color,
                     };
-                    let id = self.board.add_edge(from, to, color, EdgeStyle::Elbow);
+                    let id = self.add_link(from, to, color);
                     self.selection.clear();
                     self.selected_edge = Some(id);
                     self.tool = Tool::Select;
@@ -1659,7 +1664,9 @@ impl SkemzApp {
             if self.selected_edge == Some(e.id) {
                 painter.add(Shape::line(rounded(&pts, CORNER * z), Stroke::new(width + 5.0, ACCENT.gamma_multiply(0.35))));
             }
-            draw_arrow(painter, &pts, Stroke::new(width, c32(e.color)), 12.0 * z.max(0.5), CORNER * z);
+            // Un embranchement n'a pas de pointe à son départ (le point de jonction).
+            let heads = if e.heads == board::Heads::Both && e.from.edge_id().is_some() { board::Heads::End } else { e.heads };
+            draw_link(painter, &pts, Stroke::new(width, c32(e.color)), 12.0 * z.max(0.5), CORNER * z, heads, e.dashed);
             // Point de jonction d'un embranchement.
             if e.from.edge_id().is_some() {
                 painter.circle_filled(pts[0], (3.5 * z).max(2.5), c32(e.color));
@@ -1841,6 +1848,21 @@ impl SkemzApp {
         }
     }
 
+    /// Nouveau lien : mêmes pointes et pointillés que le dernier choisi, ou
+    /// que sa flèche mère pour un embranchement (même signal).
+    fn add_link(&mut self, from: End, to: End, color: [u8; 4]) -> Id {
+        let (heads, dashed) = match from.edge_id().and_then(|p| self.board.edge(p)) {
+            Some(parent) => (parent.heads, parent.dashed),
+            None => (self.new_heads, self.new_dashed),
+        };
+        let id = self.board.add_edge(from, to, color, EdgeStyle::Elbow);
+        if let Some(e) = self.board.edge_mut(id) {
+            e.heads = heads;
+            e.dashed = dashed;
+        }
+        id
+    }
+
     /// Fin d'un glisser depuis un « + » : relie à l'élément visé,
     /// ou crée un élément là où on lâche.
     fn finish_plus_drag(&mut self, from: End, to: End, start: Pos2, cur: Pos2) {
@@ -1849,7 +1871,7 @@ impl SkemzApp {
         match to {
             End::Point(_) if (cur - start).length() < 30.0 => {}
             End::Node(_) | End::Pin { .. } | End::Edge { .. } => {
-                let id = self.board.add_edge(from, to, DEFAULT_TEXT_COLOR, EdgeStyle::Elbow);
+                let id = self.add_link(from, to, DEFAULT_TEXT_COLOR);
                 self.history.push(before);
                 self.changed();
                 self.selection.clear();
@@ -1861,7 +1883,7 @@ impl SkemzApp {
                 if let Some(n) = self.board.node_mut(new) {
                     n.style = style;
                 }
-                self.board.add_edge(from, End::Node(new), DEFAULT_TEXT_COLOR, EdgeStyle::Elbow);
+                self.add_link(from, End::Node(new), DEFAULT_TEXT_COLOR);
                 self.selection = vec![new];
                 self.selected_edge = None;
                 self.begin_edit(new, before);
@@ -2526,8 +2548,8 @@ impl SkemzApp {
     fn edge_controls(&mut self, ui: &mut Ui, eid: Id) {
         let Some(e) = self.board.edge(eid) else { return };
         let (style, manual) = (e.style, !e.points.is_empty());
-        ui.label("Flèche");
-        for (st, label) in [(EdgeStyle::Elbow, "Coudée"), (EdgeStyle::Straight, "Droite")] {
+        ui.label("Lien");
+        for (st, label) in [(EdgeStyle::Elbow, "Coudé"), (EdgeStyle::Straight, "Droit")] {
             if ui.selectable_label(style == st, label).clicked() && style != st {
                 self.checkpoint();
                 if let Some(e) = self.board.edge_mut(eid) {
@@ -2540,6 +2562,36 @@ impl SkemzApp {
             if let Some(e) = self.board.edge_mut(eid) {
                 e.points.clear();
             }
+        }
+        ui.separator();
+        let (heads, dashed, branch) = match self.board.edge(eid) {
+            Some(e) => (e.heads, e.dashed, e.from.edge_id().is_some() || e.to.edge_id().is_some()),
+            None => return,
+        };
+        for (h, label, tip) in [
+            (board::Heads::End, "→", "Une pointe à l'arrivée : le signal va dans ce sens"),
+            (board::Heads::Both, "↔", "Deux pointes : dans les deux sens"),
+            (board::Heads::None, "—", "Sans pointe : lien sans sens (réseau, alimentation…)"),
+        ] {
+            if ui.selectable_label(heads == h, label).on_hover_text(tip).clicked() && heads != h {
+                self.checkpoint();
+                if let Some(e) = self.board.edge_mut(eid) {
+                    e.heads = h;
+                }
+                self.new_heads = h;
+            }
+        }
+        if ui.selectable_label(dashed, "Pointillé").on_hover_text("Pointillés (sans fil, secours…)").clicked() {
+            self.checkpoint();
+            if let Some(e) = self.board.edge_mut(eid) {
+                e.dashed = !dashed;
+            }
+            self.new_dashed = !dashed;
+        }
+        let tip = if branch { "Un embranchement part toujours de sa flèche" } else { "Échanger le départ et l'arrivée (ports compris)" };
+        if ui.add_enabled(!branch && heads != board::Heads::Both, egui::Button::new("Inverser")).on_hover_text(tip).on_disabled_hover_text(tip).clicked() {
+            self.checkpoint();
+            self.board.reverse_edge(eid);
         }
         ui.separator();
         if ui.button("Étiquette").on_hover_text("Écrire sur la flèche").clicked() {
@@ -2822,24 +2874,45 @@ fn rounded(pts: &[Pos2], radius: f32) -> Vec<Pos2> {
 
 /// Ligne brisée terminée par une pointe ouverte (chevron).
 fn draw_arrow(painter: &egui::Painter, pts: &[Pos2], stroke: Stroke, head: f32, radius: f32) {
-    if pts.len() < 2 {
-        return;
-    }
-    let (a, b) = (pts[pts.len() - 2], pts[pts.len() - 1]);
+    draw_link(painter, pts, stroke, head, radius, board::Heads::End, false);
+}
+
+/// Chevron ouvert posé en `b`, pointant de `a` vers `b`.
+fn chevron(painter: &egui::Painter, a: Pos2, b: Pos2, stroke: Stroke, head: f32) {
     let d = b - a;
     if d.length() < 0.5 {
         return;
     }
     let dir = d.normalized();
     let head = head.min(d.length() * 0.8).max(4.0);
-    painter.add(Shape::line(rounded(pts, radius), stroke));
     let rot = |v: Vec2, ang: f32| vec2(v.x * ang.cos() - v.y * ang.sin(), v.x * ang.sin() + v.y * ang.cos());
     let back = -dir * head;
-    let chevron = vec![b + rot(back, 0.7), b, b + rot(back, -0.7)];
-    painter.add(Shape::line(chevron, stroke));
+    let (l, r) = (b + rot(back, 0.7), b + rot(back, -0.7));
+    painter.add(Shape::line(vec![l, b, r], stroke));
     // Bouts arrondis du chevron.
-    for p in [b + rot(back, 0.7), b + rot(back, -0.7), b] {
+    for p in [l, r, b] {
         painter.circle_filled(p, stroke.width / 2.0, stroke.color);
+    }
+}
+
+/// Lien : trait plein ou pointillé, avec 0, 1 ou 2 pointes.
+fn draw_link(painter: &egui::Painter, pts: &[Pos2], stroke: Stroke, head: f32, radius: f32, heads: board::Heads, dashed: bool) {
+    if pts.len() < 2 {
+        return;
+    }
+    let line = rounded(pts, radius);
+    if dashed {
+        let w = stroke.width;
+        painter.extend(Shape::dashed_line(&line, stroke, 3.5 * w + 3.0, 2.5 * w + 3.0));
+    } else {
+        painter.add(Shape::line(line, stroke));
+    }
+    let n = pts.len();
+    if heads != board::Heads::None {
+        chevron(painter, pts[n - 2], pts[n - 1], stroke, head);
+    }
+    if heads == board::Heads::Both {
+        chevron(painter, pts[1], pts[0], stroke, head);
     }
 }
 

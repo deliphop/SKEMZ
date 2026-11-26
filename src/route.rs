@@ -84,6 +84,9 @@ const BLOCKED: f32 = 1.0e6;
 const CLEARANCE: f32 = 8.0;
 /// Superposition avec une flèche sans rapport : fixe + par unité de longueur.
 const OVERLAP_COST: f32 = 200.0;
+/// Partir du même point qu'un lien d'une autre allure : on ne saurait plus
+/// à qui est la pointe.
+const PORT_CLASH_COST: f32 = 900.0;
 const OVERLAP_COST_PER_UNIT: f32 = 3.0;
 const CROSSING_COST: f32 = 25.0;
 /// Partir (ou arriver) par un côté qui ne fait pas face à l'autre bout.
@@ -110,11 +113,19 @@ pub struct Who {
     pub dst: Option<Id>,
     /// Flèche dont celle-ci est un embranchement.
     pub parent: Option<Id>,
+    /// Allure du trait (pointes, pointillés) : deux liens d'allure
+    /// différente ne partagent pas de tronc, on ne saurait plus lequel est lequel.
+    pub look: (crate::board::Heads, bool),
 }
 
 impl Who {
     pub fn of(edge: Option<Id>, from: End, to: End) -> Self {
-        Who { edge, src: from.node_id(), dst: to.node_id(), parent: from.edge_id().or(to.edge_id()) }
+        Who { edge, src: from.node_id(), dst: to.node_id(), parent: from.edge_id().or(to.edge_id()), look: Default::default() }
+    }
+
+    /// Pour un lien du schéma : avec son allure.
+    pub fn of_edge(e: &crate::board::Edge) -> Self {
+        Who { look: (e.heads, e.dashed), ..Who::of(Some(e.id), e.from, e.to) }
     }
 
     /// Peut-on partager un tronc avec `o` ? Oui pour deux flèches qui partent
@@ -124,6 +135,9 @@ impl Who {
     /// différents : elles gardent chacune leur couloir.
     fn may_share(&self, o: &Occ, start: Pos2, end: Pos2) -> bool {
         let near = |a: Pos2, b: Pos2| (a - b).length() < 1.0;
+        if self.look != o.who.look {
+            return false;
+        }
         (self.src.is_some() && self.src == o.who.src && near(start, o.start))
             || (self.dst.is_some() && self.dst == o.who.dst && near(end, o.end))
             || (self.parent.is_some() && self.parent == o.who.edge)
@@ -161,7 +175,7 @@ pub fn occupancy(routes: &HashMap<Id, Vec<Pos2>>, board: &Board) -> Vec<Occ> {
         .edges
         .iter()
         .filter_map(|e| routes.get(&e.id).map(|p| (e, p)))
-        .flat_map(|(e, p)| Occ::of_path(p, Who::of(Some(e.id), e.from, e.to)))
+        .flat_map(|(e, p)| Occ::of_path(p, Who::of_edge(e)))
         .collect()
 }
 
@@ -254,7 +268,7 @@ pub fn route_all(board: &Board) -> HashMap<Id, Vec<Pos2>> {
             if !ready {
                 return true;
             }
-            let who = Who::of(Some(e.id), e.from, e.to);
+            let who = Who::of_edge(e);
             if let Some(path) = route_edge(board, e.from, e.to, e.style, &e.points, who, &out, &occupied) {
                 occupied.extend(Occ::of_path(&path, who));
                 out.insert(e.id, path);
@@ -301,7 +315,7 @@ pub fn fingerprint(board: &Board) -> u64 {
                 }
             }
         }
-        (e.style as u8).hash(&mut h);
+        (e.style as u8, e.heads as u8, e.dashed).hash(&mut h);
         for p in &e.points {
             f(p.x, &mut h);
             f(p.y, &mut h);
@@ -326,30 +340,79 @@ fn elbow(board: &Board, a: Tip, b: Tip, who: Who, occupied: &[Occ]) -> Vec<Pos2>
     let area = Rect::from_two_pos(a.center(), b.center())
         .union(ends.iter().copied().reduce(Rect::union).unwrap_or(Rect::NOTHING))
         .expand(STUB * 4.0);
-    let obstacles: Vec<Rect> = board
+    let mut obstacles: Vec<Rect> = board
         .nodes
         .iter()
         .filter(|n| !ids.contains(&Some(n.id)) && n.rect.intersects(area))
         .map(|n| n.rect.expand(CLEARANCE))
         .collect();
+    // Lignes de fiche sous les objets (nom, IP…) : à contourner aussi,
+    // y compris sous le départ et l'arrivée.
+    obstacles.extend(board.nodes.iter().filter_map(|n| label_strip(n).filter(|r| r.intersects(area))));
 
-    let mut best: Option<(f32, Vec<Pos2>)> = None;
     let (ca, cb) = (a.center(), b.center());
-    for (pa, sa) in a.ports() {
-        for (pb, sb) in b.ports() {
-            let sides = side_cost(sa, ca, cb) + side_cost(sb, cb, ca);
-            for path in candidates(pa, sa, pb, sb) {
-                let path = simplify(path);
-                let others: Vec<&Occ> =
-                    occupied.iter().filter(|o| !who.may_share(o, path[0], *path.last().unwrap())).collect();
-                let c = sides + cost(&path, &ends, &obstacles, &others);
-                if best.as_ref().is_none_or(|(bc, _)| c < *bc) {
-                    best = Some((c, path));
+    let search = |pas: &[(Pos2, Option<Side>)], pbs: &[(Pos2, Option<Side>)]| {
+        let mut best: Option<(f32, Vec<Pos2>, bool)> = None;
+        for &(pa, sa) in pas {
+            for &(pb, sb) in pbs {
+                let sides = side_cost(sa, ca, cb) + side_cost(sb, cb, ca);
+                for path in candidates(pa, sa, pb, sb) {
+                    let path = simplify(path);
+                    let (p0, p1) = (path[0], *path.last().unwrap());
+                    let others: Vec<&Occ> = occupied.iter().filter(|o| !who.may_share(o, p0, p1)).collect();
+                    let near = |a: Pos2, b: Pos2| (a - b).length() < 1.0;
+                    let clash = others.iter().any(|o| [o.start, o.end].iter().any(|q| near(*q, p0) || near(*q, p1)));
+                    let c = sides + cost(&path, &ends, &obstacles, &others) + if clash { PORT_CLASH_COST } else { 0.0 };
+                    if best.as_ref().is_none_or(|(bc, ..)| c < *bc) {
+                        best = Some((c, path, clash));
+                    }
                 }
             }
         }
+        best
+    };
+    // Sous un objet qui a des lignes de fiche, on peut aussi partir à côté
+    // du texte (quart gauche ou droit du bas).
+    let ports = |t: Tip| {
+        let mut v = t.ports();
+        if let Tip::Node(n) = t
+            && label_strip(n).is_some()
+        {
+            v.extend([0.2, 0.8].map(|k| (Side::Bottom.point(n.rect, k), Some(Side::Bottom))));
+        }
+        v
+    };
+    let mut best = search(&ports(a), &ports(b));
+    // Point de départ ou d'arrivée déjà pris par un lien d'une autre allure :
+    // on essaie aussi des points décalés sur les côtés.
+    if best.as_ref().is_some_and(|(_, _, clash)| *clash) {
+        let wide = |t: Tip| {
+            let mut v = ports(t);
+            if let Tip::Node(n) = t {
+                v.extend(Side::ALL.iter().flat_map(|s| [0.3, 0.7].map(|k| (s.point(n.rect, k), Some(*s)))));
+            }
+            v
+        };
+        if let Some(alt) = search(&wide(a), &wide(b))
+            && best.as_ref().is_none_or(|(bc, ..)| alt.0 < *bc)
+        {
+            best = Some(alt);
+        }
     }
-    best.map(|(_, p)| p).unwrap_or_else(|| straight(a, b))
+    best.map(|(_, p, _)| p).unwrap_or_else(|| straight(a, b))
+}
+
+/// Zone des lignes de fiche sous un objet (largeur estimée d'après le texte).
+fn label_strip(n: &Node) -> Option<Rect> {
+    let lines = crate::fiche::node_lines(n);
+    if lines.is_empty() {
+        return None;
+    }
+    let chars = lines.iter().map(|(l, _)| l.chars().count()).max().unwrap_or(0) as f32;
+    let w = (chars * crate::text::FICHE_SIZE * 0.62).max(20.0) + 8.0;
+    let h = crate::fiche::lines_height(n);
+    let c = n.rect.center().x;
+    Some(Rect::from_min_max(pos2(c - w / 2.0, n.rect.max.y + 1.0), pos2(c + w / 2.0, n.rect.max.y + h)))
 }
 
 /// Formes de tracé essayées entre deux ports : deux L, des Z par le milieu

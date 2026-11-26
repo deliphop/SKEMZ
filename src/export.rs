@@ -217,7 +217,7 @@ pub fn to_svg(board: &Board, selection: &[Id], opts: Options, layout: Layout) ->
     // Les flèches d'abord, sous les formes, comme à l'écran.
     for e in board.edges.iter().filter(|e| sc.edges.contains(&e.id)) {
         let Some(path) = routes.get(&e.id) else { continue };
-        edge_svg(&mut s, path, c32(e.color), e.from.edge_id().is_some());
+        edge_svg(&mut s, path, c32(e.color), e.from.edge_id().is_some(), e.heads, e.dashed);
     }
     for (i, n) in board.nodes.iter().filter(|n| sc.nodes.contains(&n.id)).enumerate() {
         node_svg(&mut s, board, n, i, layout);
@@ -499,7 +499,7 @@ fn table_svg(s: &mut String, n: &Node, index: usize, layout: Layout) {
 }
 
 /// Tracé d'une flèche : ligne à coudes arrondis et pointe ouverte.
-fn edge_svg(s: &mut String, pts: &[Pos2], color: Color32, branch: bool) {
+fn edge_svg(s: &mut String, pts: &[Pos2], color: Color32, branch: bool, heads: crate::board::Heads, dashed: bool) {
     if pts.len() < 2 {
         return;
     }
@@ -519,9 +519,21 @@ fn edge_svg(s: &mut String, pts: &[Pos2], color: Color32, branch: bool) {
     let tip = *pts.last().unwrap();
     let _ = write!(d, " L{:.2},{:.2}", tip.x, tip.y);
     let col = hex(color);
-    let _ = write!(s, r#"<path d="{d}" fill="none" stroke="{col}" stroke-width="{STROKE}" stroke-linecap="round" stroke-linejoin="round"/>"#);
+    let dash = if dashed { format!(r#" stroke-dasharray="{:.1} {:.1}""#, 3.5 * STROKE + 3.0, 2.5 * STROKE + 3.0) } else { String::new() };
+    let _ = write!(s, r#"<path d="{d}" fill="none" stroke="{col}" stroke-width="{STROKE}" stroke-linecap="round" stroke-linejoin="round"{dash}/>"#);
+    if heads != crate::board::Heads::None {
+        chevron_svg(s, pts[pts.len() - 2], tip, &col);
+    }
+    if heads == crate::board::Heads::Both && !branch {
+        chevron_svg(s, pts[1], pts[0], &col);
+    }
+    if branch {
+        let _ = write!(s, r#"<circle cx="{:.2}" cy="{:.2}" r="3.5" fill="{col}"/>"#, pts[0].x, pts[0].y);
+    }
+}
 
-    let prev = pts[pts.len() - 2];
+/// Pointe ouverte en `tip`, venant de `prev`.
+fn chevron_svg(s: &mut String, prev: Pos2, tip: Pos2, col: &str) {
     let dir = tip - prev;
     if dir.length() >= 0.5 {
         let dir = dir.normalized();
@@ -539,9 +551,6 @@ fn edge_svg(s: &mut String, pts: &[Pos2], color: Color32, branch: bool) {
             r.x,
             r.y
         );
-    }
-    if branch {
-        let _ = write!(s, r#"<circle cx="{:.2}" cy="{:.2}" r="3.5" fill="{col}"/>"#, pts[0].x, pts[0].y);
     }
 }
 

@@ -275,6 +275,26 @@ impl End {
     }
 }
 
+/// Pointes d'un lien : vers l'arrivée (flèche), aux deux bouts, ou aucune
+/// (simple trait, quand le lien n'a pas de sens : réseau, alimentation…).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Heads {
+    #[default]
+    End,
+    Both,
+    None,
+}
+
+impl Heads {
+    pub fn is_end(&self) -> bool {
+        *self == Heads::End
+    }
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
 /// Forme du tracé d'une flèche.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EdgeStyle {
@@ -303,6 +323,12 @@ pub struct Edge {
     /// Fiche de câblage (ports, câble, longueur, repère).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fiche: Option<crate::fiche::Fiche>,
+    /// Pointes (absent : une pointe à l'arrivée, comme avant la 0.13).
+    #[serde(default, skip_serializing_if = "Heads::is_end")]
+    pub heads: Heads,
+    /// Trait en pointillés (liaison sans fil, secours…).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub dashed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -386,8 +412,28 @@ impl Board {
 
     pub fn add_edge(&mut self, from: End, to: End, color: [u8; 4], style: EdgeStyle) -> Id {
         let id = self.alloc_id();
-        self.edges.push(Edge { id, from, to, color, style, points: Vec::new(), label: String::new(), fiche: None });
+        self.edges.push(Edge { id, from, to, color, style, points: Vec::new(), label: String::new(), fiche: None, heads: Heads::End, dashed: false });
         id
+    }
+
+    /// Inverse le sens d'un lien (départ ↔ arrivée). Refusé pour un
+    /// embranchement, qui part forcément de sa flèche mère.
+    pub fn reverse_edge(&mut self, id: Id) -> bool {
+        let Some(e) = self.edge_mut(id) else { return false };
+        if matches!(e.from, End::Edge { .. }) || matches!(e.to, End::Edge { .. }) {
+            return false;
+        }
+        std::mem::swap(&mut e.from, &mut e.to);
+        e.points.reverse();
+        if let Some(f) = e.fiche.as_mut() {
+            let (a, b) = (f.get("port_depart").to_string(), f.get("port_arrivee").to_string());
+            f.set("port_depart", &b);
+            f.set("port_arrivee", &a);
+            let (sa, sb) = (f.shows("port_depart"), f.shows("port_arrivee"));
+            f.show("port_depart", sb);
+            f.show("port_arrivee", sa);
+        }
+        true
     }
 
     pub fn node(&self, id: Id) -> Option<&Node> {
@@ -606,6 +652,8 @@ impl Board {
             copy.points = e.points.iter().map(|p| *p + offset).collect();
             copy.label = e.label;
             copy.fiche = e.fiche;
+            copy.heads = e.heads;
+            copy.dashed = e.dashed;
         }
         let new: Vec<Id> = ids.iter().filter_map(|id| map.get(id).copied()).collect();
         crate::fiche::renumber(self, &new);
@@ -639,6 +687,8 @@ impl Board {
             copy.points = e.points.iter().map(|p| *p + offset).collect();
             copy.label = e.label.clone();
             copy.fiche = e.fiche.clone();
+            copy.heads = e.heads;
+            copy.dashed = e.dashed;
         }
         let new: Vec<Id> = other.nodes.iter().map(|n| map[&n.id]).collect();
         crate::fiche::renumber(self, &new);
@@ -1131,4 +1181,36 @@ mod tests {
         assert_eq!(b.node(a).unwrap().opacity.text, 1.0);
     }
 
+
+    #[test]
+    fn link_heads_and_dashes() {
+        let mut b = Board::default();
+        let a = b.add_node(Kind::Rect, Rect::from_min_size(pos2(0., 0.), vec2(100., 60.)), [0; 4]);
+        let c = b.add_node(Kind::Rect, Rect::from_min_size(pos2(300., 0.), vec2(100., 60.)), [0; 4]);
+        let e = b.add_edge(End::Node(a), End::Node(c), [0; 4], EdgeStyle::Elbow);
+        // Par défaut : rien de nouveau dans le fichier (lisible par la 0.12).
+        let json = serde_json::to_string(&b).unwrap();
+        assert!(!json.contains("heads") && !json.contains("dashed"));
+        let edge = b.edge_mut(e).unwrap();
+        edge.heads = Heads::None;
+        edge.dashed = true;
+        let back: Board = serde_json::from_str(&serde_json::to_string(&b).unwrap()).unwrap();
+        assert_eq!(back.edges[0].heads, Heads::None);
+        assert!(back.edges[0].dashed);
+        let copy = b.duplicate(&[a, c], vec2(0., 100.));
+        assert_eq!(copy.len(), 2);
+        assert_eq!(b.edges.last().unwrap().heads, Heads::None);
+        assert!(b.edges.last().unwrap().dashed);
+        // Inverser échange aussi les ports de la fiche.
+        let mut f = crate::fiche::Fiche::default();
+        f.set("port_depart", "OUT 1");
+        f.show("port_depart", true);
+        b.edge_mut(e).unwrap().fiche = Some(f);
+        assert!(b.reverse_edge(e));
+        let edge = b.edge(e).unwrap();
+        assert_eq!(edge.from, End::Node(c));
+        let f = edge.fiche.as_ref().unwrap();
+        assert_eq!((f.get("port_depart"), f.get("port_arrivee")), ("", "OUT 1"));
+        assert!(f.shows("port_arrivee") && !f.shows("port_depart"));
+    }
 }

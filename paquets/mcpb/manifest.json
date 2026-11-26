@@ -30,9 +30,9 @@
     { "name": "objet_ajouter", "description": "Poser un objet de la bibliothèque, avec sa fiche" },
     { "name": "bloc_ajouter", "description": "Ajouter un rectangle, une zone, un texte ou un post-it" },
     { "name": "tableau_ajouter", "description": "Ajouter un tableau (formules comprises)" },
-    { "name": "relier", "description": "Relier deux objets par une flèche" },
+    { "name": "relier", "description": "Relier deux objets : flèche, double flèche ou trait, plein ou pointillé" },
     { "name": "fiche_modifier", "description": "Remplir la fiche d'un objet ou d'une flèche" },
-    { "name": "modifier", "description": "Changer texte, couleur, taille, opacité ou plan" },
+    { "name": "modifier", "description": "Changer texte, couleur, taille, opacité, plan ; pointes et sens d'un lien" },
     { "name": "supprimer", "description": "Supprimer des blocs ou des flèches" },
     { "name": "disposer", "description": "Ranger le schéma dans le sens du signal" },
     { "name": "exporter_pdf", "description": "Exporter en PDF, avec matériel, connexions, plan IP, CSV" }
