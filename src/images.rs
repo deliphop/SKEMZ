@@ -28,7 +28,17 @@ pub struct Imported {
 fn svg_options() -> usvg::Options<'static> {
     static DB: OnceLock<Arc<usvg::fontdb::Database>> = OnceLock::new();
     // Les textes d'un logo SVG utilisent nos polices, jamais une ressource réseau.
-    usvg::Options { fontdb: DB.get_or_init(|| Arc::new(crate::fonts::database())).clone(), ..Default::default() }
+    safe_svg_options(DB.get_or_init(|| Arc::new(crate::fonts::database())).clone())
+}
+
+/// Options SVG sûres : seules les images incluses dans le fichier lui-même
+/// (`data:`) sont lues. Par défaut, usvg ouvrirait aussi un chemin du disque
+/// (`<image href="/Users/…/photo.jpg">`) : un .board piégé pourrait alors
+/// afficher, puis glisser dans un PDF exporté, une image de l'ordinateur.
+pub fn safe_svg_options(fontdb: Arc<usvg::fontdb::Database>) -> usvg::Options<'static> {
+    let mut opt = usvg::Options { fontdb, ..Default::default() };
+    opt.image_href_resolver.resolve_string = Box::new(|_, _| None);
+    opt
 }
 
 fn is_svg(bytes: &[u8]) -> bool {
@@ -167,5 +177,20 @@ pub mod tests {
     fn initial_size_never_upscales() {
         assert_eq!(initial_size(vec2(100., 50.), 400.), vec2(100., 50.));
         assert_eq!(initial_size(vec2(1000., 500.), 400.), vec2(400., 200.));
+    }
+
+    #[test]
+    fn svg_never_reads_files_from_disk() {
+        let dir = std::env::temp_dir().join(format!("skemz-href-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let secret = dir.join("secret.png");
+        let mut img = image::RgbaImage::new(4, 4);
+        for p in img.pixels_mut() {
+            *p = image::Rgba([255, 0, 0, 255]);
+        }
+        img.save(&secret).unwrap();
+        let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="4" height="4"><image width="4" height="4" xlink:href="{}"/></svg>"#, secret.display());
+        let out = rasterize_bytes(svg.as_bytes(), true, 4).unwrap();
+        assert!(out.pixels.iter().all(|c| c.a() == 0), "l'image du disque ne doit pas apparaître");
     }
 }

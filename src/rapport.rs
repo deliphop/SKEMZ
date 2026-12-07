@@ -192,7 +192,7 @@ pub fn report_svgs(reports: &[Report], doc: &str, layout: Layout) -> Vec<String>
 /// Assemble plusieurs pages SVG en un seul PDF.
 pub fn svgs_to_pdf(svgs: &[String]) -> Result<Vec<u8>, String> {
     use pdf_writer::{Content, Finish, Name, Pdf, Rect, Ref};
-    let opt = usvg::Options { fontdb: Arc::new(crate::fonts::database()), ..Default::default() };
+    let opt = crate::images::safe_svg_options(Arc::new(crate::fonts::database()));
     let mut alloc = Ref::new(1);
     let catalog = alloc.bump();
     let tree_id = alloc.bump();

@@ -556,7 +556,7 @@ fn chevron_svg(s: &mut String, prev: Pos2, tip: Pos2, col: &str) {
 
 /// Convertit le SVG en PDF, avec nos polices et nos images.
 pub fn svg_to_pdf(svg: &str) -> Result<Vec<u8>, String> {
-    let opt = usvg::Options { fontdb: Arc::new(crate::fonts::database()), ..Default::default() };
+    let opt = crate::images::safe_svg_options(Arc::new(crate::fonts::database()));
     let tree = usvg::Tree::from_str(svg, &opt).map_err(|e| format!("Export impossible (SVG) : {e}"))?;
     svg2pdf::to_pdf(&tree, svg2pdf::ConversionOptions::default(), svg2pdf::PageOptions::default())
         .map_err(|e| format!("Export impossible (PDF) : {e:?}"))
